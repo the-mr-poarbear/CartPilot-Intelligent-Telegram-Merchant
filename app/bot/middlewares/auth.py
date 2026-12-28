@@ -1,0 +1,68 @@
+import logging
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from aiogram import BaseMiddleware
+from aiogram.types import CallbackQuery, Message, TelegramObject
+from aiogram.types import User as TgUser
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.core.exceptions import AuthenticationError
+from app.repositories.user_repository import UserRepository
+from app.services.auth_service import AuthService
+
+logger = logging.getLogger(__name__)
+
+
+class AuthMiddleware(BaseMiddleware):
+    """Authenticate every incoming Telegram update using numeric ``from_user.id``.
+
+    Provides ``session``, ``auth_service``, and ``auth`` (``AuthContext``) to
+    downstream filters and handlers, and manages commit/rollback per update.
+    """
+
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+        self._session_factory = session_factory
+
+    async def __call__(
+        self,
+        handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]],
+        event: TelegramObject,
+        data: dict[str, Any],
+    ) -> Any:
+        tg_user: TgUser | None = getattr(event, "from_user", None)
+        if tg_user is None or tg_user.is_bot:
+            return await handler(event, data)
+
+        async with self._session_factory() as session:
+            auth_service = AuthService(UserRepository(session))
+            try:
+                auth_context = await auth_service.authenticate_telegram_user(
+                    telegram_id=tg_user.id,
+                    username=tg_user.username,
+                    firstname=tg_user.first_name or "",
+                    lastname=tg_user.last_name,
+                )
+            except AuthenticationError as exc:
+                await session.rollback()
+                await self._notify_auth_error(event, exc.message)
+                return None
+
+            data["session"] = session
+            data["auth_service"] = auth_service
+            data["auth"] = auth_context
+
+            try:
+                result = await handler(event, data)
+                await session.commit()
+                return result
+            except Exception:
+                await session.rollback()
+                raise
+
+    @staticmethod
+    async def _notify_auth_error(event: TelegramObject, message: str) -> None:
+        if isinstance(event, Message):
+            await event.answer(message)
+        elif isinstance(event, CallbackQuery):
+            await event.answer(message, show_alert=True)
