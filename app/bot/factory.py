@@ -3,7 +3,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.bot.handlers import admin, common, errors
+from app.bot.handlers import admin, catalog, common, errors
 from app.bot.middlewares.auth import AuthMiddleware
 
 
@@ -24,8 +24,9 @@ def create_dispatcher(session_factory: async_sessionmaker[AsyncSession]) -> Disp
     dispatcher.message.outer_middleware(auth_middleware)
     dispatcher.callback_query.outer_middleware(auth_middleware)
 
-    # Admin router is included before common so denied admin commands return clear errors.
+    # Specific routers (admin, catalog) go before common's catch-all fallback handler.
     dispatcher.include_router(errors.router)
     dispatcher.include_router(admin.router)
+    dispatcher.include_router(catalog.router)
     dispatcher.include_router(common.router)
     return dispatcher

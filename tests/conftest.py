@@ -11,9 +11,13 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app import models  # noqa: F401 - register all models on Base.metadata
+from app.bot.factory import create_dispatcher
 from app.database.base import Base
+from app.repositories.category_repository import CategoryRepository
+from app.repositories.product_repository import ProductRepository
 from app.repositories.user_repository import UserRepository
 from app.services.auth_service import AuthService
+from app.services.catalog_service import CatalogService
 
 
 @event.listens_for(Engine, "connect")
@@ -57,3 +61,20 @@ async def db_session(
 @pytest.fixture
 def auth_service(db_session: AsyncSession) -> AuthService:
     return AuthService(UserRepository(db_session))
+
+
+@pytest.fixture
+def catalog_service(db_session: AsyncSession) -> CatalogService:
+    return CatalogService(CategoryRepository(db_session), ProductRepository(db_session))
+
+
+@pytest.fixture
+def bot_dispatcher(session_factory: async_sessionmaker[AsyncSession]):  # type: ignore[no-untyped-def]
+    dispatcher = create_dispatcher(session_factory)
+    try:
+        yield dispatcher
+    finally:
+        # Detach module-level routers after each test so the next Dispatcher can reuse them.
+        for router in list(dispatcher.sub_routers):
+            router._parent_router = None  # noqa: SLF001
+        dispatcher.sub_routers.clear()

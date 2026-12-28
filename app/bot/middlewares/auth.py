@@ -8,8 +8,11 @@ from aiogram.types import User as TgUser
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.exceptions import AuthenticationError
+from app.repositories.category_repository import CategoryRepository
+from app.repositories.product_repository import ProductRepository
 from app.repositories.user_repository import UserRepository
 from app.services.auth_service import AuthService
+from app.services.catalog_service import CatalogService
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +53,10 @@ class AuthMiddleware(BaseMiddleware):
 
             data["session"] = session
             data["auth_service"] = auth_service
+            data["catalog_service"] = CatalogService(
+                CategoryRepository(session),
+                ProductRepository(session),
+            )
             data["auth"] = auth_context
 
             try:

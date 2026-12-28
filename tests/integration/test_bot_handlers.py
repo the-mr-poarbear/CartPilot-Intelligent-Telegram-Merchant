@@ -6,7 +6,6 @@ from aiogram.filters import CommandObject
 from aiogram.types import Update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.bot.factory import create_dispatcher
 from app.bot.handlers.admin import cmd_addadmin, cmd_admins, cmd_removeadmin
 from app.bot.handlers.common import cmd_myrole
 from app.models.enums import UserRole
@@ -61,13 +60,14 @@ async def test_owner_admin_commands_end_to_end(auth_service: AuthService) -> Non
 
 async def test_dispatcher_runs_auth_middleware_before_permission_filter(
     session_factory: async_sessionmaker[AsyncSession],
+    bot_dispatcher,  # type: ignore[no-untyped-def]
 ) -> None:
     async with session_factory() as session:
         service = AuthService(UserRepository(session))
         await service.ensure_owner_exists(930001)
         await session.commit()
 
-    dispatcher = create_dispatcher(session_factory)
+    dispatcher = bot_dispatcher
     sent_texts: list[str] = []
 
     async def _fake_bot_call(method: object, **_kwargs: object) -> bool:

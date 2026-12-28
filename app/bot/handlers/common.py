@@ -32,7 +32,32 @@ async def cmd_help(message: Message, auth: AuthContext) -> None:
         "/start — Register and greet CartPilot",
         "/help — Show available commands",
         "/myrole — Show your Telegram ID and current role",
+        "",
+        "<b>Catalog</b>",
+        "/categories [parent_id] — Browse categories",
+        "/category &lt;id&gt; — View category details and attributes",
+        "/products [keyword] — Search active products",
+        "/product &lt;id&gt; — View product details",
     ]
+    if auth.has_permission(Permission.MANAGE_CATEGORIES):
+        lines.extend(
+            [
+                "",
+                "<b>Catalog Admin</b>",
+                "/addcategory &lt;name&gt; | [desc] | [parent_id]",
+                "/addattr &lt;cat_id&gt; | &lt;name&gt; | &lt;type&gt; | [req] | [filt] | [unit]",
+            ]
+        )
+    if auth.has_permission(Permission.MANAGE_PRODUCTS):
+        lines.extend(
+            [
+                "/addproduct &lt;cat_id&gt; | &lt;name&gt; | &lt;price&gt; | &lt;stock&gt; | "
+                "[desc] | [k=v]",
+                "/archiveproduct &lt;id&gt; — Archive a product",
+            ]
+        )
+    if auth.has_permission(Permission.MANAGE_INVENTORY):
+        lines.append("/setstock &lt;id&gt; &lt;set|increase|decrease&gt; &lt;qty&gt;")
     if auth.has_permission(Permission.VIEW_ADMINS):
         lines.extend(["", "<b>Administration</b>", "/admins — List staff accounts"])
     if auth.has_permission(Permission.MANAGE_ADMINS):
