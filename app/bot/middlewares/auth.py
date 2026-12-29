@@ -7,12 +7,15 @@ from aiogram.types import CallbackQuery, Message, TelegramObject
 from aiogram.types import User as TgUser
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.agents.customer.agent import CustomerAgent
 from app.core.exceptions import AuthenticationError
 from app.repositories.category_repository import CategoryRepository
+from app.repositories.order_repository import OrderRepository
 from app.repositories.product_repository import ProductRepository
 from app.repositories.user_repository import UserRepository
 from app.services.auth_service import AuthService
 from app.services.catalog_service import CatalogService
+from app.services.order_service import OrderService
 
 logger = logging.getLogger(__name__)
 
@@ -24,8 +27,14 @@ class AuthMiddleware(BaseMiddleware):
     downstream filters and handlers, and manages commit/rollback per update.
     """
 
-    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        *,
+        customer_agent: CustomerAgent | None = None,
+    ) -> None:
         self._session_factory = session_factory
+        self._customer_agent = customer_agent
 
     async def __call__(
         self,
@@ -51,12 +60,12 @@ class AuthMiddleware(BaseMiddleware):
                 await self._notify_auth_error(event, exc.message)
                 return None
 
+            product_repo = ProductRepository(session)
             data["session"] = session
             data["auth_service"] = auth_service
-            data["catalog_service"] = CatalogService(
-                CategoryRepository(session),
-                ProductRepository(session),
-            )
+            data["catalog_service"] = CatalogService(CategoryRepository(session), product_repo)
+            data["order_service"] = OrderService(OrderRepository(session), product_repo)
+            data["customer_agent"] = self._customer_agent
             data["auth"] = auth_context
 
             try:

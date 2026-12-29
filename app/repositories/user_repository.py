@@ -69,6 +69,29 @@ class UserRepository:
             await self._session.refresh(user)
         return user
 
+    async def update_customer_profile(
+        self,
+        user: User,
+        *,
+        firstname: str | None = None,
+        lastname: str | None = None,
+        phone_number: str | None = None,
+    ) -> User:
+        changed = False
+        if firstname is not None and user.firstname != firstname:
+            user.firstname = firstname
+            changed = True
+        if lastname is not None and user.lastname != lastname:
+            user.lastname = lastname
+            changed = True
+        if phone_number is not None and user.phone_number != phone_number:
+            user.phone_number = phone_number
+            changed = True
+        if changed:
+            await self._session.flush()
+            await self._session.refresh(user)
+        return user
+
     async def update_role(self, user: User, role: UserRole) -> User:
         user.role = role
         await self._session.flush()

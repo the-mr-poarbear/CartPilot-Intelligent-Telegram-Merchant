@@ -8,6 +8,7 @@ from aiogram import Bot, Dispatcher
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from app.agents.state.checkpointer import close_checkpointer, init_checkpointer
 from app.api.routes import health, webhook
 from app.bot.factory import create_bot, create_dispatcher
 from app.core.config import Settings, get_settings
@@ -79,6 +80,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         if settings.app_env != "testing":
             await bootstrap_owner(settings)
+            await init_checkpointer(settings)
             polling_task = await _start_telegram(app, settings)
         yield
     finally:
@@ -93,6 +95,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             app.state.bot = None
             app.state.dispatcher = None
 
+        await close_checkpointer()
         await dispose_database()
 
 

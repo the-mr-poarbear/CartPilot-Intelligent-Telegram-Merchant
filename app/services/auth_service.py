@@ -17,7 +17,7 @@ from app.core.permissions import (
 from app.models.enums import UserRole
 from app.models.user import User
 from app.repositories.user_repository import UserRepository
-from app.schemas.user import AuthContext
+from app.schemas.user import AuthContext, UserProfileUpdate, UserRead
 
 logger = logging.getLogger(__name__)
 
@@ -211,3 +211,22 @@ class AuthService:
         """Return all staff accounts (owner, admin, support)."""
         self.authorize(actor, Permission.VIEW_ADMINS)
         return await self._users.list_by_roles(list(STAFF_ROLES))
+
+    async def update_own_profile(
+        self,
+        actor: AuthContext,
+        payload: UserProfileUpdate,
+    ) -> UserRead:
+        """Update the authenticated user's own mutable profile fields."""
+        self.authorize(actor, Permission.UPDATE_OWN_PROFILE)
+        user = await self._users.get_by_id(actor.user_id)
+        if user is None:
+            raise NotFoundError("Authenticated user record not found.")
+
+        updated = await self._users.update_customer_profile(
+            user,
+            firstname=payload.firstname.strip() if payload.firstname is not None else None,
+            lastname=payload.lastname.strip() if payload.lastname is not None else None,
+            phone_number=payload.phone_number.strip() if payload.phone_number is not None else None,
+        )
+        return UserRead.model_validate(updated)

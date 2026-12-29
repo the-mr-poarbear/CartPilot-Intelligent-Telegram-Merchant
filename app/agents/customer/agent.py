@@ -1,0 +1,167 @@
+import json
+import logging
+from typing import Any
+
+from app.agents.prompts.customer import build_customer_system_prompt
+from app.agents.state.customer_state import CustomerAgentState, trim_messages
+from app.services.llm_client import ChatLLMClient, LLMProviderError
+from app.tools.customer.registry import CUSTOMER_TOOL_SPECS, CustomerToolExecutor
+
+logger = logging.getLogger(__name__)
+
+MAX_AGENT_STEPS = 6
+
+
+class CustomerAgent:
+    """LangGraph-orchestrated customer shopping assistant."""
+
+    def __init__(
+        self,
+        *,
+        llm_client: ChatLLMClient,
+        checkpointer: Any,
+        max_steps: int = MAX_AGENT_STEPS,
+    ) -> None:
+        self._llm = llm_client
+        self._checkpointer = checkpointer
+        self._max_steps = max_steps
+
+    def _build_graph(self, tool_executor: CustomerToolExecutor) -> Any:
+        from langgraph.graph import END, START, StateGraph
+
+        async def agent_node(state: CustomerAgentState) -> dict[str, Any]:
+            system_prompt = build_customer_system_prompt(
+                search_criteria=state.get("search_criteria"),
+                last_search_results=state.get("last_search_results"),
+                active_order_id=state.get("active_order_id"),
+            )
+            history = trim_messages(state.get("messages") or [])
+            llm_messages = [{"role": "system", "content": system_prompt}, *history]
+
+            response = await self._llm.complete(messages=llm_messages, tools=CUSTOMER_TOOL_SPECS)
+            step_count = state.get("step_count", 0) + 1
+
+            if response.tool_calls:
+                assistant_msg: dict[str, Any] = {
+                    "role": "assistant",
+                    "content": response.content or "",
+                    "tool_calls": [
+                        {
+                            "id": call.id,
+                            "type": "function",
+                            "function": {
+                                "name": call.name,
+                                "arguments": json.dumps(call.arguments, ensure_ascii=False),
+                            },
+                        }
+                        for call in response.tool_calls
+                    ],
+                }
+                if response.reasoning_details is not None:
+                    assistant_msg["reasoning_details"] = response.reasoning_details
+                return {
+                    "messages": [*history, assistant_msg],
+                    "step_count": step_count,
+                    "final_reply": None,
+                }
+
+            reply_text = (response.content or "").strip() or (
+                "I couldn't generate a response for that. Could you rephrase your request?"
+            )
+            assistant_msg = {"role": "assistant", "content": reply_text}
+            return {
+                "messages": trim_messages([*history, assistant_msg]),
+                "step_count": step_count,
+                "final_reply": reply_text,
+            }
+
+        async def tool_node(state: CustomerAgentState) -> dict[str, Any]:
+            messages = list(state.get("messages") or [])
+            last_msg = messages[-1] if messages else {}
+            tool_calls = last_msg.get("tool_calls") or []
+
+            updates: dict[str, Any] = {}
+            new_tool_messages: list[dict[str, Any]] = []
+            for call in tool_calls:
+                call_id = call["id"]
+                fn = call["function"]
+                fn_name = fn["name"]
+                try:
+                    fn_args = json.loads(fn.get("arguments") or "{}")
+                except json.JSONDecodeError:
+                    fn_args = {}
+
+                result = await tool_executor.execute(fn_name, fn_args)
+                updates.update(result.state_updates)
+                new_tool_messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call_id,
+                        "name": fn_name,
+                        "content": json.dumps(result.payload, ensure_ascii=False, default=str),
+                    }
+                )
+
+            updates["messages"] = [*messages, *new_tool_messages]
+            return updates
+
+        def route_after_agent(state: CustomerAgentState) -> str:
+            if state.get("final_reply") is not None:
+                return END
+            if state.get("step_count", 0) >= self._max_steps:
+                return END
+            messages = state.get("messages") or []
+            if messages and messages[-1].get("tool_calls"):
+                return "tools"
+            return END
+
+        graph = StateGraph(CustomerAgentState)
+        graph.add_node("agent", agent_node)
+        graph.add_node("tools", tool_node)
+        graph.add_edge(START, "agent")
+        graph.add_conditional_edges("agent", route_after_agent, {"tools": "tools", END: END})
+        graph.add_edge("tools", "agent")
+        return graph.compile(checkpointer=self._checkpointer)
+
+    async def handle_message(
+        self,
+        *,
+        telegram_id: int,
+        user_text: str,
+        tool_executor: CustomerToolExecutor,
+        thread_id: str | None = None,
+    ) -> str:
+        """Run one customer conversation turn with persistent thread state."""
+        resolved_thread = thread_id or f"customer:{telegram_id}"
+        config = {"configurable": {"thread_id": resolved_thread}}
+        graph = self._build_graph(tool_executor)
+
+        # Load prior conversation messages from checkpoint so we append cleanly without duplicates.
+        snapshot = await graph.aget_state(config)
+        existing_values: dict[str, Any] = getattr(snapshot, "values", None) or {}
+        existing_messages = trim_messages(existing_values.get("messages") or [])
+
+        turn_input: CustomerAgentState = {
+            "telegram_id": telegram_id,
+            "thread_id": resolved_thread,
+            "current_agent": "customer",
+            "step_count": 0,
+            "final_reply": None,
+            "messages": [*existing_messages, {"role": "user", "content": user_text}],
+        }
+
+        try:
+            final_state = await graph.ainvoke(turn_input, config=config)
+        except LLMProviderError:
+            raise
+        except Exception:
+            logger.exception("CustomerAgent execution failed", extra={"telegram_id": telegram_id})
+            raise
+
+        reply = final_state.get("final_reply")
+        if reply:
+            return str(reply)
+        return (
+            "I reached the limit for steps on that request. "
+            "Could you clarify or break it into a smaller question?"
+        )

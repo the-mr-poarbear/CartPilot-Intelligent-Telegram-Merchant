@@ -3,6 +3,7 @@
 import asyncio
 import logging
 
+from app.agents.state.checkpointer import close_checkpointer, init_checkpointer
 from app.bot.factory import create_bot, create_dispatcher
 from app.core.config import get_settings
 from app.core.logging import configure_logging
@@ -20,6 +21,7 @@ async def main() -> None:
         raise RuntimeError("TELEGRAM_BOT_TOKEN must be set to start polling.")
 
     init_database(settings)
+    await init_checkpointer(settings)
     bot = create_bot(settings.telegram_bot_token)
     dispatcher = create_dispatcher(get_session_factory())
 
@@ -30,6 +32,7 @@ async def main() -> None:
         await dispatcher.start_polling(bot)
     finally:
         await bot.session.close()
+        await close_checkpointer()
         await dispose_database()
 
 

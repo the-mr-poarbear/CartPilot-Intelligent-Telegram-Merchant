@@ -14,10 +14,12 @@ from app import models  # noqa: F401 - register all models on Base.metadata
 from app.bot.factory import create_dispatcher
 from app.database.base import Base
 from app.repositories.category_repository import CategoryRepository
+from app.repositories.order_repository import OrderRepository
 from app.repositories.product_repository import ProductRepository
 from app.repositories.user_repository import UserRepository
 from app.services.auth_service import AuthService
 from app.services.catalog_service import CatalogService
+from app.services.order_service import OrderService
 
 
 @event.listens_for(Engine, "connect")
@@ -66,6 +68,11 @@ def auth_service(db_session: AsyncSession) -> AuthService:
 @pytest.fixture
 def catalog_service(db_session: AsyncSession) -> CatalogService:
     return CatalogService(CategoryRepository(db_session), ProductRepository(db_session))
+
+
+@pytest.fixture
+def order_service(db_session: AsyncSession) -> OrderService:
+    return OrderService(OrderRepository(db_session), ProductRepository(db_session))
 
 
 @pytest.fixture

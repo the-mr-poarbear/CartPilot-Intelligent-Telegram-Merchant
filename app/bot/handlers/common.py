@@ -1,13 +1,25 @@
 import html
+from decimal import Decimal
 
 from aiogram import F, Router
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import Message
 
+from app.agents.customer.agent import CustomerAgent
+from app.core.exceptions import CartPilotError
 from app.core.permissions import Permission
 from app.schemas.user import AuthContext
+from app.services.auth_service import AuthService
+from app.services.catalog_service import CatalogService
+from app.services.llm_client import LLMProviderError
+from app.services.order_service import OrderService
+from app.tools.customer.registry import CustomerToolExecutor
 
 router = Router(name="common")
+
+
+def _format_money(amount: Decimal) -> str:
+    return f"{amount:,.0f}" if amount == int(amount) else f"{amount:,.2f}"
 
 
 @router.message(CommandStart())
@@ -38,6 +50,8 @@ async def cmd_help(message: Message, auth: AuthContext) -> None:
         "/category &lt;id&gt; — View category details and attributes",
         "/products [keyword] — Search active products",
         "/product &lt;id&gt; — View product details",
+        "/orders — List your recent orders",
+        "/order &lt;id&gt; — View order details",
     ]
     if auth.has_permission(Permission.MANAGE_CATEGORIES):
         lines.extend(
@@ -70,10 +84,67 @@ async def cmd_help(message: Message, auth: AuthContext) -> None:
     lines.extend(
         [
             "",
-            "<i>AI shopping and natural-language admin features "
-            "will be enabled in upcoming phases.</i>",
+            "<i>Send any plain-language message to chat with CartPilot's shopping assistant.</i>",
         ]
     )
+    await message.answer("\n".join(lines))
+
+
+@router.message(Command("orders"))
+async def cmd_orders(
+    message: Message,
+    auth: AuthContext,
+    order_service: OrderService,
+) -> None:
+    """List the authenticated customer's recent orders."""
+    orders = await order_service.list_own_orders(auth, limit=10)
+    if not orders:
+        await message.answer("You don't have any orders yet.")
+        return
+
+    lines = ["<b>Your Orders</b>"]
+    for order in orders:
+        lines.append(
+            f"• <code>#{order.id}</code> — <code>{order.state.value}</code> — "
+            f"<code>{_format_money(order.total_cost)}</code> ({len(order.items)} item(s))"
+        )
+    lines.append("\nUse <code>/order &lt;id&gt;</code> for full details.")
+    await message.answer("\n".join(lines))
+
+
+@router.message(Command("order"))
+async def cmd_order(
+    message: Message,
+    command: CommandObject,
+    auth: AuthContext,
+    order_service: OrderService,
+) -> None:
+    """Show details for a single order (ownership or VIEW_ORDERS enforced)."""
+    raw = (command.args or "").strip()
+    if not raw.isdigit() or int(raw) <= 0:
+        await message.answer("Usage: <code>/order &lt;order_id&gt;</code>")
+        return
+
+    try:
+        order = await order_service.get_order(auth, int(raw))
+    except CartPilotError as exc:
+        await message.answer(html.escape(exc.message))
+        return
+
+    lines = [
+        f"<b>Order #{order.id}</b>",
+        f"Status: <code>{order.state.value}</code>",
+        f"Total: <code>{_format_money(order.total_cost)}</code>",
+        f"Address: {html.escape(order.address)}",
+        f"Phone: <code>{html.escape(order.phone_number)}</code>",
+        "",
+        "<b>Items:</b>",
+    ]
+    for item in order.items:
+        lines.append(
+            f"• {html.escape(item.product_name)} × {item.quantity} "
+            f"@ <code>{_format_money(item.price_per_item)}</code>"
+        )
     await message.answer("\n".join(lines))
 
 
@@ -91,10 +162,35 @@ async def cmd_myrole(message: Message, auth: AuthContext) -> None:
 
 
 @router.message(F.text & ~F.text.startswith("/"))
-async def fallback_text_handler(message: Message) -> None:
-    """Temporary Phase 1 placeholder before LangGraph agents are added in Phases 3 & 5."""
-    await message.answer(
-        "CartPilot Phase 1 (Foundation) is active. "
-        "Natural-language shopping and admin conversations will arrive in upcoming phases. "
-        "Use /help to see available commands."
+async def customer_chat_handler(
+    message: Message,
+    auth: AuthContext,
+    auth_service: AuthService,
+    catalog_service: CatalogService,
+    order_service: OrderService,
+    customer_agent: CustomerAgent | None = None,
+) -> None:
+    """Route natural-language messages through the LangGraph Customer Agent."""
+    if customer_agent is None or not message.text:
+        await message.answer(
+            "The AI shopping assistant is currently unavailable. Use /help for commands."
+        )
+        return
+
+    tool_executor = CustomerToolExecutor(
+        auth=auth,
+        auth_service=auth_service,
+        catalog_service=catalog_service,
+        order_service=order_service,
     )
+    try:
+        reply = await customer_agent.handle_message(
+            telegram_id=auth.telegram_id,
+            user_text=message.text,
+            tool_executor=tool_executor,
+        )
+    except LLMProviderError as exc:
+        await message.answer(html.escape(exc.message))
+        return
+
+    await message.answer(html.escape(reply))
