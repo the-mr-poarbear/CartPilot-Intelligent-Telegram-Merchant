@@ -2,6 +2,7 @@ import json
 import logging
 from typing import Any
 
+from app.agents.admin.agent import AgentReply
 from app.agents.prompts.customer import build_customer_system_prompt
 from app.agents.state.customer_state import CustomerAgentState, trim_messages
 from app.services.llm_client import ChatLLMClient, LLMProviderError
@@ -124,15 +125,37 @@ class CustomerAgent:
         graph.add_edge("tools", "agent")
         return graph.compile(checkpointer=self._checkpointer)
 
-    async def handle_message(
+    async def get_state_values(self, telegram_id: int) -> dict[str, Any]:
+        """Read saved conversation state for manual pagination callbacks."""
+        config = {"configurable": {"thread_id": f"customer:{telegram_id}"}}
+        snapshot = await self._checkpointer.aget_tuple(config)
+        if snapshot is None:
+            return {}
+        return dict(snapshot.checkpoint.get("channel_values") or {})
+
+    async def update_state_values(self, telegram_id: int, updates: dict[str, Any]) -> None:
+        """Persist manual pagination updates into the customer thread checkpoint."""
+        from langgraph.graph import START, StateGraph
+
+        async def _noop(state: CustomerAgentState) -> dict[str, Any]:
+            return {}
+
+        config = {"configurable": {"thread_id": f"customer:{telegram_id}"}}
+        builder = StateGraph(CustomerAgentState)
+        builder.add_node("noop", _noop)
+        builder.add_edge(START, "noop")
+        graph = builder.compile(checkpointer=self._checkpointer)
+        await graph.aupdate_state(config, updates, as_node="noop")
+
+    async def handle_message_with_meta(
         self,
         *,
         telegram_id: int,
         user_text: str,
         tool_executor: CustomerToolExecutor,
         thread_id: str | None = None,
-    ) -> str:
-        """Run one customer conversation turn with persistent thread state."""
+    ) -> AgentReply:
+        """Run one customer conversation turn returning reply text and pagination metadata."""
         resolved_thread = thread_id or f"customer:{telegram_id}"
         config = {"configurable": {"thread_id": resolved_thread}}
         graph = self._build_graph(tool_executor)
@@ -148,6 +171,7 @@ class CustomerAgent:
             "current_agent": "customer",
             "step_count": 0,
             "final_reply": None,
+            "last_pagination": None,
             "messages": [*existing_messages, {"role": "user", "content": user_text}],
         }
 
@@ -159,10 +183,25 @@ class CustomerAgent:
             logger.exception("CustomerAgent execution failed", extra={"telegram_id": telegram_id})
             raise
 
-        reply = final_state.get("final_reply")
-        if reply:
-            return str(reply)
-        return (
+        reply = final_state.get("final_reply") or (
             "I reached the limit for steps on that request. "
             "Could you clarify or break it into a smaller question?"
         )
+        return AgentReply(text=str(reply), pagination=final_state.get("last_pagination"))
+
+    async def handle_message(
+        self,
+        *,
+        telegram_id: int,
+        user_text: str,
+        tool_executor: CustomerToolExecutor,
+        thread_id: str | None = None,
+    ) -> str:
+        """Run one customer conversation turn with persistent thread state."""
+        result = await self.handle_message_with_meta(
+            telegram_id=telegram_id,
+            user_text=user_text,
+            tool_executor=tool_executor,
+            thread_id=thread_id,
+        )
+        return result.text

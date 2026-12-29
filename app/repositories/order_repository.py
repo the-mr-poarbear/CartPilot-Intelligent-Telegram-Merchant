@@ -1,11 +1,19 @@
+from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.enums import OrderState
 from app.models.order import Order, OrderItem
+
+_REVENUE_STATES: tuple[OrderState, ...] = (
+    OrderState.CONFIRMED,
+    OrderState.PROCESSING,
+    OrderState.SHIPPED,
+    OrderState.DELIVERED,
+)
 
 
 class OrderRepository:
@@ -30,16 +38,103 @@ class OrderRepository:
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def list_by_user(self, user_id: int, *, limit: int = 20) -> list[Order]:
+    async def list_by_user(
+        self,
+        user_id: int,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> list[Order]:
         stmt = (
             select(Order)
             .where(Order.user_id == user_id)
             .options(selectinload(Order.items))
             .order_by(Order.created_at.desc(), Order.id.desc())
             .limit(limit)
+            .offset(offset)
         )
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
+
+    async def list_orders(
+        self,
+        *,
+        state: OrderState | None = None,
+        user_id: int | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> list[Order]:
+        stmt = select(Order).options(selectinload(Order.items))
+        if state is not None:
+            stmt = stmt.where(Order.state == state)
+        if user_id is not None:
+            stmt = stmt.where(Order.user_id == user_id)
+        stmt = stmt.order_by(Order.created_at.desc(), Order.id.desc()).limit(limit).offset(offset)
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def get_sales_summary(
+        self,
+        *,
+        date_from: datetime | None = None,
+        date_to: datetime | None = None,
+        top_limit: int = 5,
+    ) -> dict[str, object]:
+        """Compute deterministic sales aggregates directly in SQL."""
+        filters = []
+        if date_from is not None:
+            filters.append(Order.created_at >= date_from)
+        if date_to is not None:
+            filters.append(Order.created_at <= date_to)
+
+        # Orders grouped by state
+        state_stmt = select(Order.state, func.count(Order.id)).where(*filters).group_by(Order.state)
+        state_rows = (await self._session.execute(state_stmt)).all()
+        orders_by_state = {state.value: int(count) for state, count in state_rows}
+        total_orders = sum(orders_by_state.values())
+
+        # Revenue only from confirmed+ orders (never pending/awaiting/cancelled)
+        rev_stmt = select(
+            func.count(Order.id),
+            func.coalesce(func.sum(Order.total_cost), Decimal("0.00")),
+        ).where(*filters, Order.state.in_(_REVENUE_STATES))
+        revenue_orders, total_revenue = (await self._session.execute(rev_stmt)).one()
+
+        # Top products by units sold & revenue within confirmed+ orders
+        top_stmt = (
+            select(
+                OrderItem.product_id,
+                OrderItem.product_name,
+                func.coalesce(func.sum(OrderItem.quantity), 0).label("units_sold"),
+                func.coalesce(
+                    func.sum(OrderItem.price_per_item * OrderItem.quantity),
+                    Decimal("0.00"),
+                ).label("revenue"),
+            )
+            .join(Order, Order.id == OrderItem.order_id)
+            .where(*filters, Order.state.in_(_REVENUE_STATES))
+            .group_by(OrderItem.product_id, OrderItem.product_name)
+            .order_by(func.sum(OrderItem.quantity).desc())
+            .limit(top_limit)
+        )
+        top_rows = (await self._session.execute(top_stmt)).all()
+        top_products = [
+            {
+                "product_id": pid,
+                "product_name": pname,
+                "units_sold": int(units),
+                "revenue": Decimal(str(rev)),
+            }
+            for pid, pname, units, rev in top_rows
+        ]
+
+        return {
+            "total_orders": total_orders,
+            "revenue_orders": int(revenue_orders),
+            "total_revenue": Decimal(str(total_revenue)),
+            "orders_by_state": orders_by_state,
+            "top_products": top_products,
+        }
 
     async def create(
         self,

@@ -29,7 +29,7 @@ class PaymentRepository:
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def list_pending(self, *, limit: int = 20) -> list[Payment]:
+    async def list_pending(self, *, limit: int = 20, offset: int = 0) -> list[Payment]:
         stmt = (
             select(Payment)
             .where(Payment.status == PaymentStatus.PENDING)
@@ -39,6 +39,7 @@ class PaymentRepository:
             )
             .order_by(Payment.created_at.asc(), Payment.id.asc())
             .limit(limit)
+            .offset(offset)
         )
         result = await self._session.execute(stmt)
         return list(result.scalars().all())

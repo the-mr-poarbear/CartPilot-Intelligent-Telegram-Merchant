@@ -38,7 +38,8 @@ class FindProductsInput(BaseModel):
         description="When true, return only products with inventory > 0.",
     )
     sort_by: ProductSortBy = Field(default=ProductSortBy.NEWEST)
-    limit: int = Field(default=10, ge=1, le=20)
+    limit: int = Field(default=10, ge=1, le=50)
+    offset: int = Field(default=0, ge=0, description="Number of matching products to skip.")
 
 
 class GetProductInput(BaseModel):
@@ -74,8 +75,13 @@ class ListMyOrdersInput(BaseModel):
     limit: int = Field(
         default=10,
         ge=1,
-        le=20,
+        le=50,
         description="Maximum number of recent orders to return for the authenticated customer.",
+    )
+    offset: int = Field(
+        default=0,
+        ge=0,
+        description="Number of orders to skip for pagination.",
     )
 
 

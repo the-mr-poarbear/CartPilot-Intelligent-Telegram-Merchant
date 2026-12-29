@@ -78,10 +78,12 @@ class PaymentService:
         actor: AuthContext,
         *,
         limit: int = 20,
+        offset: int = 0,
     ) -> list[PaymentRead]:
         AuthService.authorize(actor, Permission.VIEW_PAYMENTS)
         safe_limit = max(1, min(limit, 50))
-        payments = await self._payments.list_pending(limit=safe_limit)
+        safe_offset = max(0, offset)
+        payments = await self._payments.list_pending(limit=safe_limit, offset=safe_offset)
         return [PaymentRead.model_validate(p) for p in payments]
 
     async def get_payment_details(self, actor: AuthContext, payment_id: int) -> PaymentRead:

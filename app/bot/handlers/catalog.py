@@ -6,7 +6,9 @@ from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 from pydantic import ValidationError as PydanticValidationError
 
+from app.agents.customer.agent import CustomerAgent
 from app.bot.filters.role import HasPermissionFilter
+from app.bot.keyboards.pagination import build_pagination_keyboard
 from app.core.exceptions import CartPilotError
 from app.core.permissions import Permission
 from app.models.enums import CategoryArgDataType
@@ -174,18 +176,22 @@ async def cmd_products(
     command: CommandObject,
     auth: AuthContext,
     catalog_service: CatalogService,
+    customer_agent: CustomerAgent | None = None,
 ) -> None:
-    """List or search active products by optional keyword."""
+    """List or search active products by optional keyword with pagination buttons."""
     keyword = (command.args or "").strip() or None
+    page_limit = 5
     try:
-        products = await catalog_service.find_products(
-            ProductSearchFilters(keyword=keyword, limit=20),
+        raw_products = await catalog_service.find_products(
+            ProductSearchFilters(keyword=keyword, limit=page_limit + 1, offset=0),
             actor=auth,
         )
     except (CartPilotError, PydanticValidationError) as exc:
         await message.answer(html.escape(str(exc)))
         return
 
+    has_more = len(raw_products) > page_limit
+    products = raw_products[:page_limit]
     if not products:
         msg = (
             f"No products matched <code>{html.escape(keyword)}</code>."
@@ -195,15 +201,51 @@ async def cmd_products(
         await message.answer(msg)
         return
 
-    header = f"<b>Search results for “{html.escape(keyword)}”</b>" if keyword else "<b>Products</b>"
+    if customer_agent is not None:
+        criteria = {"keyword": keyword} if keyword else {}
+        await customer_agent.update_state_values(
+            auth.telegram_id,
+            {
+                "search_criteria": criteria,
+                "last_search_results": [
+                    {
+                        "rank": idx,
+                        "product_id": p.id,
+                        "name": p.name,
+                        "price": str(p.price),
+                        "inventory": p.inventory,
+                        "category": p.category_name,
+                    }
+                    for idx, p in enumerate(products, start=1)
+                ],
+                "last_pagination": {
+                    "resource": "c_products",
+                    "offset": 0,
+                    "limit": page_limit,
+                    "has_more": has_more,
+                },
+            },
+        )
+
+    header = (
+        f"<b>Search results for “{html.escape(keyword)}” — Page 1</b>"
+        if keyword
+        else "<b>Products — Page 1</b>"
+    )
     lines = [header]
-    for p in products:
+    for idx, p in enumerate(products, start=1):
         lines.append(
-            f"• <code>#{p.id}</code> <b>{html.escape(p.name)}</b> — "
+            f"{idx}. <code>#{p.id}</code> <b>{html.escape(p.name)}</b> — "
             f"<code>{_format_price(p.price)}</code> (stock: {p.inventory})"
         )
     lines.append("\nUse <code>/product &lt;id&gt;</code> for details.")
-    await message.answer("\n".join(lines))
+    keyboard = build_pagination_keyboard(
+        resource="c_products",
+        offset=0,
+        limit=page_limit,
+        has_more=has_more,
+    )
+    await message.answer("\n".join(lines), reply_markup=keyboard)
 
 
 @router.message(Command("product"))

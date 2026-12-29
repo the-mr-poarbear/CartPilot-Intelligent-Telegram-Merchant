@@ -68,3 +68,22 @@ class OrderStatusRead(BaseModel):
     state: OrderState
     total_cost: Decimal
     updated_at: datetime
+
+
+class SalesProductBreakdown(BaseModel):
+    product_id: int
+    product_name: str
+    units_sold: int
+    revenue: Decimal
+
+
+class SalesReportRead(BaseModel):
+    """SQL-computed sales metrics for a date range (never estimated by an LLM)."""
+
+    date_from: datetime | None
+    date_to: datetime | None
+    total_orders: int
+    revenue_orders: int
+    total_revenue: Decimal
+    orders_by_state: dict[str, int]
+    top_products: list[SalesProductBreakdown] = Field(default_factory=list)

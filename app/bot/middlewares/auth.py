@@ -7,6 +7,7 @@ from aiogram.types import CallbackQuery, Message, TelegramObject
 from aiogram.types import User as TgUser
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.agents.admin.agent import AdminAgent
 from app.agents.customer.agent import CustomerAgent
 from app.core.exceptions import AuthenticationError
 from app.repositories.category_repository import CategoryRepository
@@ -16,6 +17,7 @@ from app.repositories.product_repository import ProductRepository
 from app.repositories.store_repository import StoreSettingsRepository
 from app.repositories.user_repository import UserRepository
 from app.services.auth_service import AuthService
+from app.services.batch_import_service import BatchImportExportService
 from app.services.catalog_service import CatalogService
 from app.services.order_service import OrderService
 from app.services.payment_service import PaymentService
@@ -36,9 +38,11 @@ class AuthMiddleware(BaseMiddleware):
         session_factory: async_sessionmaker[AsyncSession],
         *,
         customer_agent: CustomerAgent | None = None,
+        admin_agent: AdminAgent | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._customer_agent = customer_agent
+        self._admin_agent = admin_agent
 
     async def __call__(
         self,
@@ -65,14 +69,20 @@ class AuthMiddleware(BaseMiddleware):
                 return None
 
             product_repo = ProductRepository(session)
+            category_repo = CategoryRepository(session)
             order_repo = OrderRepository(session)
+            catalog_service = CatalogService(category_repo, product_repo)
             data["session"] = session
             data["auth_service"] = auth_service
-            data["catalog_service"] = CatalogService(CategoryRepository(session), product_repo)
+            data["catalog_service"] = catalog_service
+            data["batch_service"] = BatchImportExportService(
+                catalog_service, category_repo, product_repo
+            )
             data["order_service"] = OrderService(order_repo, product_repo)
             data["payment_service"] = PaymentService(PaymentRepository(session), order_repo)
             data["store_service"] = StoreService(StoreSettingsRepository(session))
             data["customer_agent"] = self._customer_agent
+            data["admin_agent"] = self._admin_agent
             data["auth"] = auth_context
 
             try:

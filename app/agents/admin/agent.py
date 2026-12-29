@@ -1,0 +1,201 @@
+import json
+import logging
+from dataclasses import dataclass
+from typing import Any
+
+from app.agents.prompts.admin import build_admin_system_prompt
+from app.agents.state.admin_state import AdminAgentState
+from app.agents.state.customer_state import trim_messages
+from app.schemas.user import AuthContext
+from app.services.llm_client import ChatLLMClient, LLMProviderError
+from app.tools.admin.registry import AdminToolExecutor, build_admin_tool_specs
+
+logger = logging.getLogger(__name__)
+
+MAX_ADMIN_STEPS = 6
+
+
+@dataclass(frozen=True)
+class AgentReply:
+    """Agent text reply plus optional pagination metadata for inline buttons."""
+
+    text: str
+    pagination: dict[str, Any] | None = None
+
+
+class AdminAgent:
+    """LangGraph-orchestrated staff/admin assistant with role-filtered tool specs."""
+
+    def __init__(
+        self,
+        *,
+        llm_client: ChatLLMClient,
+        checkpointer: Any,
+        max_steps: int = MAX_ADMIN_STEPS,
+    ) -> None:
+        self._llm = llm_client
+        self._checkpointer = checkpointer
+        self._max_steps = max_steps
+
+    def _build_graph(self, auth: AuthContext, tool_executor: AdminToolExecutor) -> Any:
+        from langgraph.graph import END, START, StateGraph
+
+        role_tool_specs = build_admin_tool_specs(auth)
+
+        async def agent_node(state: AdminAgentState) -> dict[str, Any]:
+            system_prompt = build_admin_system_prompt(
+                auth=auth,
+                product_filters=state.get("product_filters"),
+                order_filters=state.get("order_filters"),
+                last_product_results=state.get("last_product_results"),
+                last_order_results=state.get("last_order_results"),
+            )
+            history = trim_messages(state.get("messages") or [])
+            llm_messages = [{"role": "system", "content": system_prompt}, *history]
+
+            response = await self._llm.complete(messages=llm_messages, tools=role_tool_specs)
+            step_count = state.get("step_count", 0) + 1
+
+            if response.tool_calls:
+                assistant_msg: dict[str, Any] = {
+                    "role": "assistant",
+                    "content": response.content or "",
+                    "tool_calls": [
+                        {
+                            "id": call.id,
+                            "type": "function",
+                            "function": {
+                                "name": call.name,
+                                "arguments": json.dumps(call.arguments, ensure_ascii=False),
+                            },
+                        }
+                        for call in response.tool_calls
+                    ],
+                }
+                if response.reasoning_details is not None:
+                    assistant_msg["reasoning_details"] = response.reasoning_details
+                return {
+                    "messages": [*history, assistant_msg],
+                    "step_count": step_count,
+                    "final_reply": None,
+                }
+
+            reply_text = (response.content or "").strip() or (
+                "I couldn't generate a response for that. Could you rephrase your request?"
+            )
+            return {
+                "messages": trim_messages([*history, {"role": "assistant", "content": reply_text}]),
+                "step_count": step_count,
+                "final_reply": reply_text,
+            }
+
+        async def tool_node(state: AdminAgentState) -> dict[str, Any]:
+            messages = list(state.get("messages") or [])
+            last_msg = messages[-1] if messages else {}
+            tool_calls = last_msg.get("tool_calls") or []
+
+            updates: dict[str, Any] = {}
+            new_tool_messages: list[dict[str, Any]] = []
+            for call in tool_calls:
+                call_id = call["id"]
+                fn = call["function"]
+                fn_name = fn["name"]
+                try:
+                    fn_args = json.loads(fn.get("arguments") or "{}")
+                except json.JSONDecodeError:
+                    fn_args = {}
+
+                result = await tool_executor.execute(fn_name, fn_args)
+                updates.update(result.state_updates)
+                new_tool_messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call_id,
+                        "name": fn_name,
+                        "content": json.dumps(result.payload, ensure_ascii=False, default=str),
+                    }
+                )
+
+            updates["messages"] = [*messages, *new_tool_messages]
+            return updates
+
+        def route_after_agent(state: AdminAgentState) -> str:
+            if state.get("final_reply") is not None:
+                return END
+            if state.get("step_count", 0) >= self._max_steps:
+                return END
+            messages = state.get("messages") or []
+            if messages and messages[-1].get("tool_calls"):
+                return "tools"
+            return END
+
+        graph = StateGraph(AdminAgentState)
+        graph.add_node("agent", agent_node)
+        graph.add_node("tools", tool_node)
+        graph.add_edge(START, "agent")
+        graph.add_conditional_edges("agent", route_after_agent, {"tools": "tools", END: END})
+        graph.add_edge("tools", "agent")
+        return graph.compile(checkpointer=self._checkpointer)
+
+    async def get_state_values(self, telegram_id: int) -> dict[str, Any]:
+        """Read saved conversation state for manual pagination callbacks."""
+        config = {"configurable": {"thread_id": f"admin:{telegram_id}"}}
+        snapshot = await self._checkpointer.aget_tuple(config)
+        if snapshot is None:
+            return {}
+        return dict(snapshot.checkpoint.get("channel_values") or {})
+
+    async def update_state_values(self, telegram_id: int, updates: dict[str, Any]) -> None:
+        """Persist pagination updates into the admin thread checkpoint."""
+        from langgraph.graph import START, StateGraph
+
+        async def _noop(state: AdminAgentState) -> dict[str, Any]:
+            return {}
+
+        config = {"configurable": {"thread_id": f"admin:{telegram_id}"}}
+        builder = StateGraph(AdminAgentState)
+        builder.add_node("noop", _noop)
+        builder.add_edge(START, "noop")
+        graph = builder.compile(checkpointer=self._checkpointer)
+        await graph.aupdate_state(config, updates, as_node="noop")
+
+    async def handle_message(
+        self,
+        *,
+        auth: AuthContext,
+        user_text: str,
+        tool_executor: AdminToolExecutor,
+        thread_id: str | None = None,
+    ) -> AgentReply:
+        """Run one staff/admin conversation turn with role-filtered tools."""
+        resolved_thread = thread_id or f"admin:{auth.telegram_id}"
+        config = {"configurable": {"thread_id": resolved_thread}}
+        graph = self._build_graph(auth, tool_executor)
+
+        snapshot = await graph.aget_state(config)
+        existing_values: dict[str, Any] = getattr(snapshot, "values", None) or {}
+        existing_messages = trim_messages(existing_values.get("messages") or [])
+
+        turn_input: AdminAgentState = {
+            "telegram_id": auth.telegram_id,
+            "thread_id": resolved_thread,
+            "current_agent": "admin",
+            "step_count": 0,
+            "final_reply": None,
+            "last_pagination": None,
+            "messages": [*existing_messages, {"role": "user", "content": user_text}],
+        }
+
+        try:
+            final_state = await graph.ainvoke(turn_input, config=config)
+        except LLMProviderError:
+            raise
+        except Exception:
+            logger.exception("AdminAgent execution failed", extra={"telegram_id": auth.telegram_id})
+            raise
+
+        reply = final_state.get("final_reply") or (
+            "I reached the limit for steps on that request. "
+            "Could you break it into a smaller action?"
+        )
+        return AgentReply(text=str(reply), pagination=final_state.get("last_pagination"))

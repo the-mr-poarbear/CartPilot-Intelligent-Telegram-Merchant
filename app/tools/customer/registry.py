@@ -217,9 +217,12 @@ class CustomerToolExecutor:
                 attributes=args.attributes,
                 in_stock_only=args.in_stock_only,
                 sort_by=args.sort_by,
-                limit=args.limit,
+                limit=min(50, args.limit + 1),
+                offset=args.offset,
             )
-            products = await self._catalog_service.find_products(filters, actor=self._auth)
+            raw_products = await self._catalog_service.find_products(filters, actor=self._auth)
+            has_more = len(raw_products) > args.limit
+            products = raw_products[: args.limit]
             summaries = [
                 {
                     "rank": idx,
@@ -232,10 +235,25 @@ class CustomerToolExecutor:
                 for idx, p in enumerate(products, start=1)
             ]
             return ToolExecutionResult(
-                payload={"products": [p.model_dump(mode="json") for p in products]},
+                payload={
+                    "products": [p.model_dump(mode="json") for p in products],
+                    "pagination": {
+                        "offset": args.offset,
+                        "limit": args.limit,
+                        "has_more": has_more,
+                    },
+                },
                 state_updates={
-                    "search_criteria": args.model_dump(mode="json", exclude_none=True),
+                    "search_criteria": args.model_dump(
+                        mode="json", exclude_none=True, exclude={"offset"}
+                    ),
                     "last_search_results": summaries,
+                    "last_pagination": {
+                        "resource": "c_products",
+                        "offset": args.offset,
+                        "limit": args.limit,
+                        "has_more": has_more,
+                    },
                     "intent": "product_discovery",
                 },
             )
@@ -325,7 +343,13 @@ class CustomerToolExecutor:
 
         if tool_name == "list_my_orders":
             assert isinstance(args, ListMyOrdersInput)
-            orders = await self._order_service.list_own_orders(self._auth, limit=args.limit)
+            raw_orders = await self._order_service.list_own_orders(
+                self._auth,
+                limit=min(50, args.limit + 1),
+                offset=args.offset,
+            )
+            has_more = len(raw_orders) > args.limit
+            orders = raw_orders[: args.limit]
             summaries = [
                 {
                     "rank": idx,
@@ -337,9 +361,22 @@ class CustomerToolExecutor:
                 for idx, o in enumerate(orders, start=1)
             ]
             return ToolExecutionResult(
-                payload={"orders": [o.model_dump(mode="json") for o in orders]},
+                payload={
+                    "orders": [o.model_dump(mode="json") for o in orders],
+                    "pagination": {
+                        "offset": args.offset,
+                        "limit": args.limit,
+                        "has_more": has_more,
+                    },
+                },
                 state_updates={
                     "last_order_results": summaries,
+                    "last_pagination": {
+                        "resource": "c_orders",
+                        "offset": args.offset,
+                        "limit": args.limit,
+                        "has_more": has_more,
+                    },
                     "intent": "order_history",
                 },
             )

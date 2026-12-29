@@ -112,3 +112,17 @@ class UserRepository:
         )
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
+
+    async def list_users(
+        self,
+        *,
+        role: UserRole | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> list[User]:
+        stmt = select(User)
+        if role is not None:
+            stmt = stmt.where(User.role == role)
+        stmt = stmt.order_by(User.created_at.desc(), User.id.desc()).limit(limit).offset(offset)
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())

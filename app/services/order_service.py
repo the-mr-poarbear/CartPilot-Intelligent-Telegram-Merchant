@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime
 from decimal import Decimal
 
 from app.core.exceptions import (
@@ -11,7 +12,13 @@ from app.models.enums import ALLOWED_ORDER_TRANSITIONS, OrderState
 from app.models.order import Order
 from app.repositories.order_repository import OrderRepository
 from app.repositories.product_repository import ProductRepository
-from app.schemas.order import OrderCreate, OrderRead, OrderStatusRead
+from app.schemas.order import (
+    OrderCreate,
+    OrderRead,
+    OrderStatusRead,
+    SalesProductBreakdown,
+    SalesReportRead,
+)
 from app.schemas.user import AuthContext
 from app.services.auth_service import AuthService
 
@@ -123,11 +130,68 @@ class OrderService:
             updated_at=order.updated_at,
         )
 
-    async def list_own_orders(self, actor: AuthContext, *, limit: int = 20) -> list[OrderRead]:
+    async def list_own_orders(
+        self,
+        actor: AuthContext,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> list[OrderRead]:
         AuthService.authorize(actor, Permission.VIEW_OWN_ORDERS)
         safe_limit = max(1, min(limit, 50))
-        orders = await self._orders.list_by_user(actor.user_id, limit=safe_limit)
+        safe_offset = max(0, offset)
+        orders = await self._orders.list_by_user(
+            actor.user_id, limit=safe_limit, offset=safe_offset
+        )
         return [OrderRead.model_validate(o) for o in orders]
+
+    async def list_orders(
+        self,
+        actor: AuthContext,
+        *,
+        state: OrderState | None = None,
+        user_id: int | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> list[OrderRead]:
+        """Staff query across all orders with pagination."""
+        AuthService.authorize(actor, Permission.VIEW_ORDERS)
+        safe_limit = max(1, min(limit, 50))
+        safe_offset = max(0, offset)
+        orders = await self._orders.list_orders(
+            state=state,
+            user_id=user_id,
+            limit=safe_limit,
+            offset=safe_offset,
+        )
+        return [OrderRead.model_validate(o) for o in orders]
+
+    async def get_sales_report(
+        self,
+        actor: AuthContext,
+        *,
+        date_from: datetime | None = None,
+        date_to: datetime | None = None,
+    ) -> SalesReportRead:
+        """Return SQL-calculated sales metrics for the given range."""
+        AuthService.authorize(actor, Permission.VIEW_SALES_REPORTS)
+        if date_from is not None and date_to is not None and date_from > date_to:
+            raise ValidationError("date_from cannot be after date_to.")
+
+        summary = await self._orders.get_sales_summary(date_from=date_from, date_to=date_to)
+        top_products = [
+            SalesProductBreakdown(**row)
+            for row in summary["top_products"]  # type: ignore[union-attr]
+        ]
+        return SalesReportRead(
+            date_from=date_from,
+            date_to=date_to,
+            total_orders=int(summary["total_orders"]),  # type: ignore[arg-type]
+            revenue_orders=int(summary["revenue_orders"]),  # type: ignore[arg-type]
+            total_revenue=summary["total_revenue"],  # type: ignore[arg-type]
+            orders_by_state=dict(summary["orders_by_state"]),  # type: ignore[arg-type]
+            top_products=top_products,
+        )
 
     async def change_order_status(
         self,

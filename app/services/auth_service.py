@@ -217,6 +217,32 @@ class AuthService:
         staff = await self._users.list_by_roles([UserRole.OWNER, UserRole.ADMIN])
         return [u.telegram_id for u in staff if u.is_active]
 
+    async def get_customers(
+        self,
+        actor: AuthContext,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> list[UserRead]:
+        """Return paginated customer list for authorized staff."""
+        self.authorize(actor, Permission.VIEW_CUSTOMERS)
+        safe_limit = max(1, min(limit, 50))
+        safe_offset = max(0, offset)
+        users = await self._users.list_users(
+            role=UserRole.CUSTOMER,
+            limit=safe_limit,
+            offset=safe_offset,
+        )
+        return [UserRead.model_validate(u) for u in users]
+
+    async def get_customer_details(self, actor: AuthContext, user_id: int) -> UserRead:
+        """Return details for a specific user ID for authorized staff."""
+        self.authorize(actor, Permission.VIEW_CUSTOMERS)
+        user = await self._users.get_by_id(user_id)
+        if user is None:
+            raise NotFoundError(f"User {user_id} not found.")
+        return UserRead.model_validate(user)
+
     async def update_own_profile(
         self,
         actor: AuthContext,

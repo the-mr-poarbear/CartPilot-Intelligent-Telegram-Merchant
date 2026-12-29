@@ -26,8 +26,11 @@ STRICT RULES:
 5. Follow-ups: Use the saved search criteria, `last_search_results`, and `last_order_results`
    below when the customer refers to earlier items or past orders.
    When refining a search, keep previous relevant filters and apply the new constraint.
-6. Style: Be helpful, concise, and clear for Telegram chat. Avoid raw JSON, LaTeX, or complex
-   markdown tables; use simple short lines and plain bullet points.
+6. Style: Be helpful, concise, and clear for Telegram chat.
+   - Always write prices in plain comma-separated digits (e.g. `200,000,000`), NEVER scientific
+     notation like `2e+08`.
+   - Do NOT use Markdown pipe tables (`| col | col |`). Use short bullet lines instead.
+   - Avoid raw JSON or LaTeX.
 """
 
 
