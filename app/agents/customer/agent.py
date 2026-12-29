@@ -33,6 +33,7 @@ class CustomerAgent:
             system_prompt = build_customer_system_prompt(
                 search_criteria=state.get("search_criteria"),
                 last_search_results=state.get("last_search_results"),
+                last_order_results=state.get("last_order_results"),
                 active_order_id=state.get("active_order_id"),
             )
             history = trim_messages(state.get("messages") or [])

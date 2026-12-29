@@ -73,7 +73,7 @@ class PaymentAttachment(Base):
         nullable=False,
         index=True,
     )
-    attachment: Mapped[str] = mapped_column(String(512), nullable=False)
+    attachment: Mapped[str] = mapped_column(Text, nullable=False)
     attachment_type: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

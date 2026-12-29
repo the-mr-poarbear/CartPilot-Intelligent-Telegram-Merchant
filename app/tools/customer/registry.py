@@ -9,17 +9,23 @@ from pydantic import ValidationError as PydanticValidationError
 from app.core.exceptions import CartPilotError
 from app.schemas.catalog import ProductSearchFilters
 from app.schemas.order import OrderCreate
+from app.schemas.payment import PaymentRead, PaymentSubmitInput
 from app.schemas.user import AuthContext, UserProfileUpdate
 from app.services.auth_service import AuthService
 from app.services.catalog_service import CatalogService
 from app.services.order_service import OrderService
+from app.services.payment_service import PaymentService
+from app.services.store_service import StoreService
 from app.tools.customer.schemas import (
+    EmptyInput,
     FindProductsInput,
     GetCategoriesInput,
     GetCategoryAttributesInput,
     GetOrderInput,
     GetProductInput,
+    ListMyOrdersInput,
     PlaceOrderInput,
+    SubmitPaymentProofInput,
     UpdateCustomerProfileInput,
 )
 
@@ -90,6 +96,26 @@ CUSTOMER_TOOL_SPECS: list[dict[str, Any]] = [
         "Check the current status and total of an order belonging to the authenticated customer.",
         GetOrderInput,
     ),
+    _tool_spec(
+        "list_my_orders",
+        "List the authenticated customer's recent past orders so they can inspect history "
+        "or refer to a specific order.",
+        ListMyOrdersInput,
+    ),
+    _tool_spec(
+        "submit_payment_proof",
+        "Submit payment receipt proof for an order awaiting payment. Set "
+        "use_verbatim_message=true whenever the customer's message is a bank receipt, SMS, "
+        "or tracking message so the exact original text is saved unchanged. "
+        "Does NOT approve the payment; an admin verifies it.",
+        SubmitPaymentProofInput,
+    ),
+    _tool_spec(
+        "get_payment_instructions",
+        "Get the store's official bank card number, cardholder name, bank, IBAN/Shaba, and "
+        "payment instructions from the database. Never guess card numbers.",
+        EmptyInput,
+    ),
 ]
 
 CUSTOMER_TOOL_SCHEMAS: dict[str, type[BaseModel]] = {
@@ -101,6 +127,9 @@ CUSTOMER_TOOL_SCHEMAS: dict[str, type[BaseModel]] = {
     "place_order": PlaceOrderInput,
     "get_order": GetOrderInput,
     "get_order_status": GetOrderInput,
+    "list_my_orders": ListMyOrdersInput,
+    "submit_payment_proof": SubmitPaymentProofInput,
+    "get_payment_instructions": EmptyInput,
 }
 
 
@@ -114,12 +143,20 @@ class CustomerToolExecutor:
         auth_service: AuthService,
         catalog_service: CatalogService,
         order_service: OrderService,
+        payment_service: PaymentService | None = None,
+        store_service: StoreService | None = None,
+        on_payment_submitted: Any = None,
+        raw_user_text: str | None = None,
         timeout_seconds: float = 15.0,
     ) -> None:
         self._auth = auth
         self._auth_service = auth_service
         self._catalog_service = catalog_service
         self._order_service = order_service
+        self._payment_service = payment_service
+        self._store_service = store_service
+        self._on_payment_submitted = on_payment_submitted
+        self._raw_user_text = raw_user_text
         self._timeout_seconds = timeout_seconds
 
     async def execute(self, tool_name: str, raw_arguments: dict[str, Any]) -> ToolExecutionResult:
@@ -231,14 +268,41 @@ class CustomerToolExecutor:
                     idempotency_key=args.idempotency_key,
                 ),
             )
+            payment_details: dict[str, Any] = {}
+            instructions = (
+                f"Order #{order.id} created with status '{order.state.value}'. "
+                f"Total due: {order.total_cost}. To pay, send "
+                f"`/pay {order.id} <receipt>` or upload a receipt photo/PDF "
+                f"(or paste your full bank receipt). An admin will verify your payment."
+            )
+            if self._store_service is not None:
+                store = await self._store_service.get_settings()
+                if store.is_payment_configured:
+                    payment_details = store.model_dump(
+                        mode="json",
+                        include={
+                            "store_name",
+                            "card_number",
+                            "card_holder_name",
+                            "bank_name",
+                            "iban",
+                            "payment_instructions",
+                        },
+                    )
+                    instructions = (
+                        f"Order #{order.id} created with status '{order.state.value}'. "
+                        f"Total due: {order.total_cost}. "
+                        f"Transfer to card {store.card_number} ({store.card_holder_name})"
+                        + (f" — {store.bank_name}" if store.bank_name else "")
+                        + (f" | IBAN: {store.iban}" if store.iban else "")
+                        + f". Then send your receipt photo/PDF or paste the full receipt text "
+                        f"(or `/pay {order.id} <receipt>`)."
+                    )
             return ToolExecutionResult(
                 payload={
                     "order": order.model_dump(mode="json"),
-                    "payment_instructions": (
-                        f"Order #{order.id} created with status '{order.state.value}'. "
-                        f"Total due: {order.total_cost}. Please submit your payment receipt "
-                        "to proceed (receipt submission is added in Phase 4)."
-                    ),
+                    "payment_details": payment_details,
+                    "payment_instructions": instructions,
                 },
                 state_updates={"active_order_id": order.id, "intent": "order_placed"},
             )
@@ -257,6 +321,91 @@ class CustomerToolExecutor:
             return ToolExecutionResult(
                 payload={"status": status_info.model_dump(mode="json")},
                 state_updates={"active_order_id": status_info.order_id, "intent": "order_tracking"},
+            )
+
+        if tool_name == "list_my_orders":
+            assert isinstance(args, ListMyOrdersInput)
+            orders = await self._order_service.list_own_orders(self._auth, limit=args.limit)
+            summaries = [
+                {
+                    "rank": idx,
+                    "order_id": o.id,
+                    "state": o.state.value,
+                    "total_cost": str(o.total_cost),
+                    "item_count": len(o.items),
+                }
+                for idx, o in enumerate(orders, start=1)
+            ]
+            return ToolExecutionResult(
+                payload={"orders": [o.model_dump(mode="json") for o in orders]},
+                state_updates={
+                    "last_order_results": summaries,
+                    "intent": "order_history",
+                },
+            )
+
+        if tool_name == "submit_payment_proof":
+            assert isinstance(args, SubmitPaymentProofInput)
+            if self._payment_service is None:
+                return ToolExecutionResult(
+                    payload={"error": "Payment submission is currently unavailable."}
+                )
+            attachment_value = (
+                self._raw_user_text
+                if args.use_verbatim_message and self._raw_user_text
+                else args.attachment
+            )
+            if not attachment_value or not attachment_value.strip():
+                return ToolExecutionResult(
+                    payload={
+                        "error": (
+                            "No payment receipt text was provided. "
+                            "Ask the customer to send their receipt text or upload a photo/PDF."
+                        )
+                    }
+                )
+            payment: PaymentRead = await self._payment_service.submit_payment_proof(
+                self._auth,
+                PaymentSubmitInput(
+                    order_id=args.order_id,
+                    attachment=attachment_value,
+                    attachment_type=args.attachment_type,
+                ),
+            )
+            if self._on_payment_submitted is not None:
+                await self._on_payment_submitted(payment)
+            return ToolExecutionResult(
+                payload={
+                    "payment": payment.model_dump(mode="json"),
+                    "message": (
+                        f"Payment receipt #{payment.id} submitted for order #{payment.order_id} "
+                        "and is pending administrator verification."
+                    ),
+                },
+                state_updates={"active_order_id": payment.order_id, "intent": "payment_submitted"},
+            )
+
+        if tool_name == "get_payment_instructions":
+            if self._store_service is None:
+                return ToolExecutionResult(
+                    payload={"error": "Store payment information is unavailable."}
+                )
+            store = await self._store_service.get_settings()
+            return ToolExecutionResult(
+                payload={
+                    "is_configured": store.is_payment_configured,
+                    "payment_details": store.model_dump(
+                        mode="json",
+                        include={
+                            "store_name",
+                            "card_number",
+                            "card_holder_name",
+                            "bank_name",
+                            "iban",
+                            "payment_instructions",
+                        },
+                    ),
+                }
             )
 
         return ToolExecutionResult(payload={"error": f"Unhandled tool '{tool_name}'."})

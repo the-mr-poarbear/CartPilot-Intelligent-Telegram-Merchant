@@ -12,6 +12,7 @@ class CustomerAgentState(TypedDict, total=False):
     intent: str | None
     search_criteria: dict[str, Any]
     last_search_results: list[dict[str, Any]]
+    last_order_results: list[dict[str, Any]]
     pending_question: str | None
     active_order_id: int | None
     messages: list[dict[str, Any]]

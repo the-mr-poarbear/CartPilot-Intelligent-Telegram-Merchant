@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 from app.schemas.catalog import ProductSortBy
 from app.schemas.order import OrderItemInput
+from app.schemas.payment import PaymentAttachmentType
 
 
 class GetCategoriesInput(BaseModel):
@@ -67,3 +68,40 @@ class PlaceOrderInput(BaseModel):
 
 class GetOrderInput(BaseModel):
     order_id: int = Field(gt=0, description="Numeric order ID.")
+
+
+class ListMyOrdersInput(BaseModel):
+    limit: int = Field(
+        default=10,
+        ge=1,
+        le=20,
+        description="Maximum number of recent orders to return for the authenticated customer.",
+    )
+
+
+class SubmitPaymentProofInput(BaseModel):
+    order_id: int = Field(gt=0, description="Numeric ID of the order awaiting payment.")
+    attachment: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=4000,
+        description=(
+            "Payment proof text or Telegram file ID. Leave empty when "
+            "use_verbatim_message=true."
+        ),
+    )
+    attachment_type: PaymentAttachmentType = Field(
+        default=PaymentAttachmentType.TEXT,
+        description="Type of payment proof: 'text', 'photo', or 'document'.",
+    )
+    use_verbatim_message: bool = Field(
+        default=False,
+        description=(
+            "When true, the backend saves the customer's exact incoming message text "
+            "unmodified (strongly preferred for bank receipts and transfer SMS messages)."
+        ),
+    )
+
+
+class EmptyInput(BaseModel):
+    """Empty parameter schema for context-free read tools."""

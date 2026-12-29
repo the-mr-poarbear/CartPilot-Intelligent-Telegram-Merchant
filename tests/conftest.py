@@ -15,11 +15,13 @@ from app.bot.factory import create_dispatcher
 from app.database.base import Base
 from app.repositories.category_repository import CategoryRepository
 from app.repositories.order_repository import OrderRepository
+from app.repositories.payment_repository import PaymentRepository
 from app.repositories.product_repository import ProductRepository
 from app.repositories.user_repository import UserRepository
 from app.services.auth_service import AuthService
 from app.services.catalog_service import CatalogService
 from app.services.order_service import OrderService
+from app.services.payment_service import PaymentService
 
 
 @event.listens_for(Engine, "connect")
@@ -73,6 +75,11 @@ def catalog_service(db_session: AsyncSession) -> CatalogService:
 @pytest.fixture
 def order_service(db_session: AsyncSession) -> OrderService:
     return OrderService(OrderRepository(db_session), ProductRepository(db_session))
+
+
+@pytest.fixture
+def payment_service(db_session: AsyncSession) -> PaymentService:
+    return PaymentService(PaymentRepository(db_session), OrderRepository(db_session))
 
 
 @pytest.fixture

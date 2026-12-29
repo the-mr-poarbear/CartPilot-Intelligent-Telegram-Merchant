@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agents.customer.agent import CustomerAgent
 from app.agents.state.checkpointer import get_checkpointer
-from app.bot.handlers import admin, catalog, common, errors
+from app.bot.handlers import admin, catalog, common, errors, payment
 from app.bot.middlewares.auth import AuthMiddleware
 from app.core.config import get_settings
 from app.services.llm_client import LiteLLMClient
@@ -37,9 +37,10 @@ def create_dispatcher(
     dispatcher.message.outer_middleware(auth_middleware)
     dispatcher.callback_query.outer_middleware(auth_middleware)
 
-    # Specific routers (admin, catalog) go before common's catch-all fallback handler.
+    # Specific routers (admin, catalog, payment) go before common's catch-all fallback handler.
     dispatcher.include_router(errors.router)
     dispatcher.include_router(admin.router)
     dispatcher.include_router(catalog.router)
+    dispatcher.include_router(payment.router)
     dispatcher.include_router(common.router)
     return dispatcher

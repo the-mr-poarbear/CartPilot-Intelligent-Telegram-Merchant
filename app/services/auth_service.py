@@ -212,6 +212,11 @@ class AuthService:
         self.authorize(actor, Permission.VIEW_ADMINS)
         return await self._users.list_by_roles(list(STAFF_ROLES))
 
+    async def list_verifier_telegram_ids(self) -> list[int]:
+        """Return numeric Telegram IDs of active staff who can verify payments."""
+        staff = await self._users.list_by_roles([UserRole.OWNER, UserRole.ADMIN])
+        return [u.telegram_id for u in staff if u.is_active]
+
     async def update_own_profile(
         self,
         actor: AuthContext,

@@ -11,11 +11,15 @@ from app.agents.customer.agent import CustomerAgent
 from app.core.exceptions import AuthenticationError
 from app.repositories.category_repository import CategoryRepository
 from app.repositories.order_repository import OrderRepository
+from app.repositories.payment_repository import PaymentRepository
 from app.repositories.product_repository import ProductRepository
+from app.repositories.store_repository import StoreSettingsRepository
 from app.repositories.user_repository import UserRepository
 from app.services.auth_service import AuthService
 from app.services.catalog_service import CatalogService
 from app.services.order_service import OrderService
+from app.services.payment_service import PaymentService
+from app.services.store_service import StoreService
 
 logger = logging.getLogger(__name__)
 
@@ -61,10 +65,13 @@ class AuthMiddleware(BaseMiddleware):
                 return None
 
             product_repo = ProductRepository(session)
+            order_repo = OrderRepository(session)
             data["session"] = session
             data["auth_service"] = auth_service
             data["catalog_service"] = CatalogService(CategoryRepository(session), product_repo)
-            data["order_service"] = OrderService(OrderRepository(session), product_repo)
+            data["order_service"] = OrderService(order_repo, product_repo)
+            data["payment_service"] = PaymentService(PaymentRepository(session), order_repo)
+            data["store_service"] = StoreService(StoreSettingsRepository(session))
             data["customer_agent"] = self._customer_agent
             data["auth"] = auth_context
 

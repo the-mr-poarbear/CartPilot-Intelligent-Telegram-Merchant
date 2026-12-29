@@ -15,6 +15,7 @@ from app.models.enums import (
 )
 from app.models.order import Order, OrderItem
 from app.models.payment import Payment, PaymentAttachment
+from app.models.store import StoreSettings
 from app.models.ticket import Ticket
 from app.models.user import User
 
@@ -32,6 +33,7 @@ __all__ = [
     "Product",
     "ProductMedia",
     "ProductsArgs",
+    "StoreSettings",
     "Ticket",
     "TicketStatus",
     "User",
