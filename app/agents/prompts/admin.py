@@ -1,6 +1,7 @@
 import json
 from typing import Any
 
+from app.core.config import get_settings
 from app.schemas.user import AuthContext
 
 _BASE_ADMIN_PROMPT = """You are CartPilot Admin — a store operations assistant for Telegram.
@@ -48,10 +49,17 @@ def build_admin_system_prompt(
     order_filters: dict[str, Any] | None = None,
     last_product_results: list[dict[str, Any]] | None = None,
     last_order_results: list[dict[str, Any]] | None = None,
+    bot_language: str | None = None,
 ) -> str:
     """Build compact admin system prompt reflecting the authenticated staff role."""
+    language = bot_language or get_settings().resolved_bot_language
     sections = [
         _BASE_ADMIN_PROMPT,
+        (
+            f"LANGUAGE REQUIREMENT: Always write your replies AND any tool-generated free-text "
+            f"fields in {language}, unless the staff member explicitly asks to use a different "
+            "language."
+        ),
         f"Authenticated staff role: {auth.role.value} (Telegram ID: {auth.telegram_id}).",
     ]
 

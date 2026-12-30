@@ -9,6 +9,7 @@ from aiogram.types import CallbackQuery, Message
 from app.agents.admin.agent import AdminAgent
 from app.agents.customer.agent import CustomerAgent
 from app.bot import messages as msg
+from app.bot.handlers.browse import resolve_back_category_id
 from app.bot.keyboards.browse import build_products_keyboard
 from app.bot.keyboards.pagination import PageCallback, build_pagination_keyboard
 from app.core.exceptions import CartPilotError
@@ -145,6 +146,7 @@ async def _fetch_page_and_sync_state(
                     "current_view": {
                         "type": "product_list",
                         "category_id": raw_criteria.get("category_id"),
+                        "sort_by": raw_criteria.get("sort_by", "newest"),
                         "offset": offset,
                         "limit": limit,
                         "include_subcategories": True,
@@ -157,12 +159,15 @@ async def _fetch_page_and_sync_state(
                     },
                 },
             )
+        back_cat_id = await resolve_back_category_id(
+            catalog_service, raw_criteria.get("category_id")
+        )
         kb = build_products_keyboard(
             items,
             offset=offset,
             limit=limit,
             has_more=has_more,
-            back_category_id=raw_criteria.get("category_id"),
+            back_category_id=back_cat_id,
         )
         header = msg.PRODUCTS_PAGE_TITLE.format(page_num=page_num)
         body = msg.PRODUCTS_NONE_ON_PAGE if not items else msg.PRODUCTS_TAP_HINT

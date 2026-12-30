@@ -24,19 +24,25 @@ _DENIED_MESSAGE = msg.PERMISSION_DENIED
 
 def format_ticket_card(ticket: TicketDetailRead) -> str:
     """Format a support ticket card with clickable customer contact link and order context."""
-    name = html.escape(ticket.customer_firstname or "Customer")
+    name = html.escape(ticket.customer_firstname or msg.TICKET_CARD_DEFAULT_CUSTOMER)
     if ticket.customer_username:
         uname = html.escape(ticket.customer_username)
-        contact = f'@{uname} (<a href="tg://user?id={ticket.customer_telegram_id}">open chat</a>)'
+        contact = (
+            f'@{uname} (<a href="tg://user?id={ticket.customer_telegram_id}">'
+            f"{msg.TICKET_CARD_OPEN_CHAT}</a>)"
+        )
     else:
         contact = f'<a href="tg://user?id={ticket.customer_telegram_id}">{name}</a>'
 
     lines = [
-        f"<b>Support Ticket #{ticket.id}</b> — <code>{ticket.status.value}</code>",
-        f"Customer: {contact} (TG: <code>{ticket.customer_telegram_id}</code>)",
+        msg.TICKET_CARD_TITLE.format(ticket_id=ticket.id, status=ticket.status.value),
+        msg.TICKET_CARD_CUSTOMER_LINE.format(
+            contact=contact,
+            telegram_id=ticket.customer_telegram_id,
+        ),
     ]
     if ticket.customer_phone:
-        lines.append(f"Phone: <code>{html.escape(ticket.customer_phone)}</code>")
+        lines.append(msg.TICKET_CARD_PHONE_LINE.format(phone=html.escape(ticket.customer_phone)))
     if ticket.order_id is not None:
         total_str = ""
         if ticket.order_total_cost is not None:
@@ -47,15 +53,21 @@ def format_ticket_card(ticket: TicketDetailRead) -> str:
             )
             total_str = f" — {formatted}"
         state_str = f" ({ticket.order_state.value})" if ticket.order_state else ""
-        lines.append(f"Order: <code>#{ticket.order_id}</code>{state_str}{total_str}")
+        lines.append(
+            msg.TICKET_CARD_ORDER_LINE.format(
+                order_id=ticket.order_id,
+                state_str=state_str,
+                total_str=total_str,
+            )
+        )
     if ticket.assigned_admin_telegram_id is not None:
         admin_label = (
             f"@{html.escape(ticket.assigned_admin_username)}"
             if ticket.assigned_admin_username
             else str(ticket.assigned_admin_telegram_id)
         )
-        lines.append(f"Assigned to: {admin_label}")
-    lines.append(f"\n<b>Reason:</b>\n{html.escape(ticket.reason)}")
+        lines.append(msg.TICKET_CARD_ASSIGNED_LINE.format(admin_label=admin_label))
+    lines.append(msg.TICKET_CARD_REASON_BLOCK.format(reason=html.escape(ticket.reason)))
     return "\n".join(lines)
 
 

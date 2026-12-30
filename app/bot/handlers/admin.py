@@ -5,6 +5,7 @@ from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 
 from app.bot import messages as msg
+from app.bot.commands import sync_bot_commands_for_user
 from app.bot.filters.role import HasPermissionFilter
 from app.core.exceptions import CartPilotError
 from app.core.permissions import Permission
@@ -56,6 +57,7 @@ async def cmd_addadmin(
         await message.answer(html.escape(exc.message))
         return
 
+    await sync_bot_commands_for_user(getattr(message, "bot", None), user.telegram_id, user.role)
     await message.answer(
         msg.ADDADMIN_SUCCESS.format(telegram_id=user.telegram_id, role=user.role.value)
     )
@@ -90,6 +92,7 @@ async def cmd_removeadmin(
         await message.answer(html.escape(exc.message))
         return
 
+    await sync_bot_commands_for_user(getattr(message, "bot", None), user.telegram_id, user.role)
     await message.answer(
         msg.REMOVEADMIN_SUCCESS.format(telegram_id=user.telegram_id, role=user.role.value)
     )

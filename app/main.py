@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 
 from app.agents.state.checkpointer import close_checkpointer, init_checkpointer
 from app.api.routes import health, webhook
+from app.bot.commands import sync_all_bot_commands
 from app.bot.factory import create_bot, create_dispatcher
 from app.core.config import Settings, get_settings
 from app.core.exceptions import CartPilotError
@@ -43,6 +44,7 @@ async def _start_telegram(app: FastAPI, settings: Settings) -> asyncio.Task[None
     dispatcher: Dispatcher = create_dispatcher(get_session_factory())
     app.state.bot = bot
     app.state.dispatcher = dispatcher
+    await sync_all_bot_commands(bot, get_session_factory())
 
     if settings.telegram_mode == "webhook":
         if not settings.telegram_webhook_url:

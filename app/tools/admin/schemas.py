@@ -91,7 +91,14 @@ class AdminFindProductsInput(BaseModel):
     attributes: dict[str, Any] = Field(default_factory=dict)
     in_stock_only: bool = False
     include_inactive: bool = False
-    sort_by: ProductSortBy = ProductSortBy.NEWEST
+    sort_by: ProductSortBy = Field(
+        default=ProductSortBy.NEWEST,
+        description=(
+            "Sort order for results: 'price_asc' (cheapest/most affordable first), "
+            "'price_desc' (most expensive first), 'name_asc' (alphabetical), or "
+            "'newest' (most recently added, default)."
+        ),
+    )
     limit: int = Field(default=10, ge=1, le=50)
     offset: int = Field(default=0, ge=0)
 

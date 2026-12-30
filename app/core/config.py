@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     telegram_webhook_url: str | None = None
     telegram_webhook_path: str = "/telegram/webhook"
     telegram_webhook_secret: str | None = None
+    bot_language: str = "Persian"
 
     # Initial owner (numeric Telegram user ID)
     owner_telegram_id: int | None = None
@@ -80,6 +81,19 @@ class Settings(BaseSettings):
     @property
     def has_bot_token(self) -> bool:
         return bool(self.telegram_bot_token and self.telegram_bot_token.strip())
+
+    @property
+    def resolved_bot_language(self) -> str:
+        """Expand common ISO language codes to readable names for LLM prompts."""
+        raw = self.bot_language.strip()
+        aliases = {
+            "fa": "Persian",
+            "per": "Persian",
+            "en": "English",
+            "ar": "Arabic",
+            "tr": "Turkish",
+        }
+        return aliases.get(raw.lower(), raw or "Persian")
 
 
 @lru_cache(maxsize=1)

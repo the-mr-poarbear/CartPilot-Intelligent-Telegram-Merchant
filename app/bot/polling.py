@@ -4,6 +4,7 @@ import asyncio
 import logging
 
 from app.agents.state.checkpointer import close_checkpointer, init_checkpointer
+from app.bot.commands import sync_all_bot_commands
 from app.bot.factory import create_bot, create_dispatcher
 from app.core.config import get_settings
 from app.core.logging import configure_logging
@@ -27,6 +28,7 @@ async def main() -> None:
 
     try:
         await bootstrap_owner(settings)
+        await sync_all_bot_commands(bot, get_session_factory())
         await bot.delete_webhook(drop_pending_updates=False)
         logger.info("CartPilot polling started")
         await dispatcher.start_polling(bot)

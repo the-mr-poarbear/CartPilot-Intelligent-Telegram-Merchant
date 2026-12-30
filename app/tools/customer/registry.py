@@ -320,6 +320,7 @@ class CustomerToolExecutor:
                     "current_view": {
                         "type": "product_list",
                         "category_id": args.category_id,
+                        "sort_by": args.sort_by.value,
                         "offset": args.offset,
                         "limit": args.limit,
                         "include_subcategories": True,

@@ -4,6 +4,7 @@ from decimal import Decimal
 from typing import Any
 
 from aiogram import Router
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from app.agents.customer.agent import CustomerAgent
@@ -23,7 +24,7 @@ from app.bot.keyboards.browse import (
     build_products_keyboard,
 )
 from app.core.exceptions import CartPilotError
-from app.schemas.catalog import ProductRead, ProductSearchFilters
+from app.schemas.catalog import ProductRead, ProductSearchFilters, ProductSortBy
 from app.schemas.payment import PaymentRead
 from app.schemas.ticket import TicketDetailRead
 from app.schemas.user import AuthContext
@@ -44,6 +45,41 @@ PRODUCT_PAGE_SIZE = 10
 
 def _fmt_price(price: Decimal) -> str:
     return f"{price:,.0f}" if price == int(price) else f"{price:,.2f}"
+
+
+async def resolve_back_category_id(
+    catalog_service: CatalogService,
+    category_id: int | None,
+) -> int | None:
+    """Resolve where 'Back to categories' should navigate from a product list.
+
+    - For a parent category (has subcategories), go back to that category's submenu.
+    - For a leaf category (no subcategories), go up to its parent (or root ``None``)
+      so tapping Back never reloads the exact same product list.
+    """
+    if category_id is None:
+        return None
+    children = await catalog_service.get_categories(parent_id=category_id)
+    if children:
+        return category_id
+    try:
+        detail = await catalog_service.get_category_details(category_id)
+    except CartPilotError:
+        return None
+    return detail.parent_id
+
+
+async def _safe_edit_text(
+    message: Message,
+    text: str,
+    *,
+    reply_markup: InlineKeyboardMarkup | None = None,
+) -> None:
+    try:
+        await message.edit_text(text, reply_markup=reply_markup)
+    except TelegramBadRequest as exc:
+        if "message is not modified" not in str(exc).lower():
+            raise
 
 
 def format_product_detail_card(product: ProductRead) -> str:
@@ -104,12 +140,13 @@ async def build_ui_view_keyboard(
                 continue
         if not products:
             return None
+        back_cat_id = await resolve_back_category_id(catalog_service, ui_view.get("category_id"))
         return build_products_keyboard(
             products,
             offset=int(ui_view.get("offset", 0)),
             limit=int(ui_view.get("limit", PRODUCT_PAGE_SIZE)),
             has_more=bool(ui_view.get("has_more", False)),
-            back_category_id=ui_view.get("category_id"),
+            back_category_id=back_cat_id,
         )
 
     if vtype == "product_detail":
@@ -135,12 +172,14 @@ async def _show_products_page(
     include_subcategories: bool,
     offset: int,
     limit: int = PRODUCT_PAGE_SIZE,
+    sort_by: ProductSortBy = ProductSortBy.NEWEST,
     edit: bool = True,
 ) -> None:
     raw = await catalog_service.find_products(
         ProductSearchFilters(
             category_id=category_id,
             include_subcategories=include_subcategories,
+            sort_by=sort_by,
             limit=min(50, limit + 1),
             offset=offset,
         ),
@@ -151,7 +190,7 @@ async def _show_products_page(
     page_num = (offset // max(1, limit)) + 1
 
     if customer_agent is not None:
-        criteria: dict[str, Any] = {"limit": limit}
+        criteria: dict[str, Any] = {"limit": limit, "sort_by": sort_by.value}
         if category_id is not None:
             criteria["category_id"] = category_id
         await customer_agent.update_state_values(
@@ -173,6 +212,7 @@ async def _show_products_page(
                     "type": "product_list",
                     "category_id": category_id,
                     "category_name": category_name,
+                    "sort_by": sort_by.value,
                     "offset": offset,
                     "limit": limit,
                     "include_subcategories": include_subcategories,
@@ -196,15 +236,16 @@ async def _show_products_page(
     )
     text = title + msg.PRODUCTS_NONE_HERE if not products else title + msg.PRODUCTS_TAP_HINT
 
+    back_cat_id = await resolve_back_category_id(catalog_service, category_id)
     keyboard = build_products_keyboard(
         products,
         offset=offset,
         limit=limit,
         has_more=has_more,
-        back_category_id=category_id,
+        back_category_id=back_cat_id,
     )
     if edit:
-        await target_message.edit_text(text, reply_markup=keyboard)
+        await _safe_edit_text(target_message, text, reply_markup=keyboard)
     else:
         await target_message.answer(text, reply_markup=keyboard)
 
@@ -271,7 +312,7 @@ async def handle_category_nav(
             grandparent_id=parent_detail.parent_id if parent_detail else None,
             show_all_products_button=parent_id is not None,
         )
-        await callback.message.edit_text(header, reply_markup=keyboard)
+        await _safe_edit_text(callback.message, header, reply_markup=keyboard)
         await callback.answer()
         return
 
@@ -323,7 +364,8 @@ async def handle_product_nav(
             },
         )
 
-    await callback.message.edit_text(
+    await _safe_edit_text(
+        callback.message,
         format_product_detail_card(product),
         reply_markup=build_product_detail_keyboard(
             product_id=product.id,
@@ -353,7 +395,8 @@ async def handle_back_nav(
                 auth.telegram_id,
                 {"current_view": {"type": "category_list", "category_id": None}},
             )
-        await callback.message.edit_text(
+        await _safe_edit_text(
+            callback.message,
             msg.CATEGORIES_ROOT_TITLE,
             reply_markup=build_categories_keyboard(cats),
         )
@@ -371,6 +414,12 @@ async def handle_back_nav(
         except CartPilotError:
             cat_id = None
 
+    raw_sort = criteria.get("sort_by")
+    try:
+        sort_by = ProductSortBy(raw_sort) if raw_sort else ProductSortBy.NEWEST
+    except ValueError:
+        sort_by = ProductSortBy.NEWEST
+
     await _show_products_page(
         target_message=callback.message,
         auth=auth,
@@ -381,6 +430,7 @@ async def handle_back_nav(
         include_subcategories=True,
         offset=int(last_pg.get("offset", 0)) if last_pg.get("resource") == "c_products" else 0,
         limit=int(last_pg.get("limit", PRODUCT_PAGE_SIZE)),
+        sort_by=sort_by,
         edit=True,
     )
     await callback.answer()

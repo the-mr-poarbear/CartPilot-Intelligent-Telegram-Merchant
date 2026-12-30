@@ -1,6 +1,8 @@
 import json
 from typing import Any
 
+from app.core.config import get_settings
+
 _BASE_CUSTOMER_PROMPT = """You are CartPilot — An Intelligent Merchant for Telegram.
 You help customers discover products, answer questions accurately, update their profile,
 place orders, check order history/status, and submit payment receipts.
@@ -52,9 +54,18 @@ def build_customer_system_prompt(
     last_order_results: list[dict[str, Any]] | None = None,
     current_view: dict[str, Any] | None = None,
     active_order_id: int | None = None,
+    bot_language: str | None = None,
 ) -> str:
     """Build compact customer system prompt enriched with structured conversation state."""
-    sections = [_BASE_CUSTOMER_PROMPT]
+    language = bot_language or get_settings().resolved_bot_language
+    sections = [
+        _BASE_CUSTOMER_PROMPT,
+        (
+            f"LANGUAGE REQUIREMENT: Always write your replies AND all tool-generated free-text "
+            f"fields (including `ask_human.reason` ticket summaries) in {language}, unless the "
+            "customer explicitly asks to use a different language."
+        ),
+    ]
 
     if current_view:
         sections.append(

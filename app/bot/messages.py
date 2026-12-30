@@ -305,6 +305,14 @@ CANCELLED_TOAST = "لغو شد."
 # Support Tickets
 # ---------------------------------------------------------------------------
 TICKET_NEW_HEADER = "<b>درخواست پشتیبانی انسانی جدید</b>\n"
+TICKET_CARD_TITLE = "<b>تیکت پشتیبانی #{ticket_id}</b> — <code>{status}</code>"
+TICKET_CARD_DEFAULT_CUSTOMER = "مشتری"
+TICKET_CARD_OPEN_CHAT = "شروع گفتگو"
+TICKET_CARD_CUSTOMER_LINE = "مشتری: {contact} (شناسه: <code>{telegram_id}</code>)"
+TICKET_CARD_PHONE_LINE = "تلفن: <code>{phone}</code>"
+TICKET_CARD_ORDER_LINE = "سفارش: <code>#{order_id}</code>{state_str}{total_str}"
+TICKET_CARD_ASSIGNED_LINE = "واگذار شده به: {admin_label}"
+TICKET_CARD_REASON_BLOCK = "\n<b>علت درخواست:</b>\n{reason}"
 TICKETS_USAGE = "نحوه استفاده: <code>/tickets [open|assigned|resolved]</code>"
 TICKETS_EMPTY = "تیکت پشتیبانی یافت نشد{status_suffix}."
 TICKET_ASSIGNED_TOAST = "تیکت #{ticket_id} به شما واگذار شد."
@@ -395,3 +403,36 @@ BTN_REJECT_PAYMENT = "❌ رد پرداخت"
 BTN_ORDER_CONFIRM = "✅ سفارش #{order_id} ({total})"
 BTN_ASSIGN_TICKET = "👤 واگذاری به من"
 BTN_RESOLVE_TICKET = "✅ ثبت به عنوان حل‌شده"
+
+# ---------------------------------------------------------------------------
+# Telegram "/" Command Menu Descriptions (BotCommand / setMyCommands)
+# ---------------------------------------------------------------------------
+BOT_COMMANDS: dict[str, str] = {
+    "start": "شروع و ثبت‌نام در فروشگاه",
+    "help": "نمایش راهنما و لیست دستورات",
+    "categories": "مرور دسته‌بندی محصولات",
+    "products": "جست‌وجو و مشاهده محصولات",
+    "orders": "مشاهده سفارش‌های من",
+    "paymentinfo": "شماره کارت و راهنمای پرداخت",
+    "pay": "ثبت رسید پرداخت سفارش",
+    "reset": "شروع گفتگوی جدید",
+    "myrole": "مشاهده شناسه تلگرام و نقش",
+    "mode": "تغییر حالت گفتگوی ادمین و مشتری",
+    "tickets": "مشاهده و مدیریت تیکت‌های پشتیبانی",
+    "pendingpayments": "بررسی رسیدهای در انتظار تأیید",
+    "addcategory": "افزودن دسته‌بندی جدید",
+    "addattr": "افزودن ویژگی به دسته‌بندی",
+    "addproduct": "افزودن محصول جدید",
+    "setstock": "به‌روزرسانی موجودی محصول",
+    "archiveproduct": "بایگانی کردن محصول",
+    "csvtemplate": "دریافت قالب فایل CSV",
+    "exportcategories": "خروجی CSV دسته‌بندی‌ها",
+    "exportattrs": "خروجی CSV ویژگی‌ها",
+    "exportproducts": "خروجی CSV محصولات",
+    "admins": "لیست مدیران و پشتیبان‌ها",
+    "addadmin": "اعطای نقش ادمین یا پشتیبان",
+    "removeadmin": "لغو دسترسی مدیریتی",
+    "setcard": "تنظیم شماره کارت و اطلاعات پرداخت",
+    "dev": "فعال کردن نمایش زنده گره‌های گراف",
+    "dadev": "غیرفعال کردن نمایش زنده گره‌های گراف",
+}

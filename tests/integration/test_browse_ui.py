@@ -172,6 +172,15 @@ async def test_button_browsing_updates_current_view_and_orders_handoff_to_ai(
         assert state["current_view"]["type"] == "category_list"
         assert state["current_view"]["category_id"] == root.id
 
+        # 1b. Open leaf category -> Back button points to parent (root.id), NOT phones.id!
+        await dispatcher.feed_update(
+            fake_bot, _cb(11, CatNavCallback(category_id=phones.id, mode="open").pack())
+        )
+        leaf_kb = edited[-1][1]
+        assert leaf_kb is not None
+        back_btn_data = leaf_kb.inline_keyboard[-1][0].callback_data  # type: ignore[attr-defined]
+        assert back_btn_data == CatNavCallback(category_id=root.id, mode="open").pack()
+
         # 2. Tap "View all" -> shows product buttons (Name — Price)
         await dispatcher.feed_update(
             fake_bot, _cb(2, CatNavCallback(category_id=root.id, mode="all").pack())

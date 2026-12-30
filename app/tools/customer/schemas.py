@@ -62,7 +62,14 @@ class FindProductsInput(BaseModel):
         default=False,
         description="When true, return only products with inventory > 0.",
     )
-    sort_by: ProductSortBy = Field(default=ProductSortBy.NEWEST)
+    sort_by: ProductSortBy = Field(
+        default=ProductSortBy.NEWEST,
+        description=(
+            "Sort order for results: 'price_asc' (cheapest/most affordable first), "
+            "'price_desc' (most expensive first), 'name_asc' (alphabetical), or "
+            "'newest' (most recently added, default)."
+        ),
+    )
     limit: int = Field(default=10, ge=1, le=50)
     offset: int = Field(default=0, ge=0, description="Number of matching products to skip.")
 
@@ -142,7 +149,10 @@ class AskHumanInput(BaseModel):
     reason: str = Field(
         min_length=3,
         max_length=2000,
-        description="Brief summary of the customer's issue requiring human assistance.",
+        description=(
+            "Brief summary of the customer's issue requiring human assistance, written in the "
+            "configured store language."
+        ),
     )
     order_id: int | None = Field(
         default=None,
