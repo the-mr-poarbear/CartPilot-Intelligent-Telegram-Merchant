@@ -3,6 +3,7 @@ import logging
 from aiogram import Router
 from aiogram.types import CallbackQuery, ErrorEvent, Message
 
+from app.bot import messages as msg
 from app.core.exceptions import CartPilotError
 
 logger = logging.getLogger(__name__)
@@ -18,7 +19,7 @@ async def global_error_handler(event: ErrorEvent) -> bool:
         user_message = exc.message
     else:
         logger.exception("Unhandled error in Telegram update", exc_info=exc)
-        user_message = "Something went wrong while processing your request. Please try again."
+        user_message = msg.GENERIC_ERROR
 
     update = event.update
     if isinstance(update.message, Message):

@@ -6,6 +6,7 @@ from aiogram.filters import CommandObject
 from aiogram.types import Update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.bot import messages as msg
 from app.bot.handlers.admin import cmd_addadmin, cmd_admins, cmd_removeadmin
 from app.bot.handlers.common import cmd_myrole
 from app.models.enums import UserRole
@@ -96,8 +97,8 @@ async def test_dispatcher_runs_auth_middleware_before_permission_filter(
         )
 
     await dispatcher.feed_update(fake_bot, _command_update(1, 930001, "/admins"))
-    assert "Staff Accounts" in sent_texts[-1]
+    assert msg.ADMINS_TITLE in sent_texts[-1]
     assert "930001" in sent_texts[-1]
 
     await dispatcher.feed_update(fake_bot, _command_update(2, 930099, "/admins"))
-    assert "do not have permission" in sent_texts[-1]
+    assert sent_texts[-1] == msg.PERMISSION_DENIED

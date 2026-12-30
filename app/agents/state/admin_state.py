@@ -15,6 +15,7 @@ class AdminAgentState(TypedDict, total=False):
     last_product_results: list[dict[str, Any]]
     last_order_results: list[dict[str, Any]]
     last_pagination: dict[str, Any] | None
+    ui_view: dict[str, Any] | None
     messages: list[dict[str, Any]]
     final_reply: str | None
     step_count: int

@@ -15,6 +15,7 @@ from app.repositories.order_repository import OrderRepository
 from app.repositories.payment_repository import PaymentRepository
 from app.repositories.product_repository import ProductRepository
 from app.repositories.store_repository import StoreSettingsRepository
+from app.repositories.ticket_repository import TicketRepository
 from app.repositories.user_repository import UserRepository
 from app.services.auth_service import AuthService
 from app.services.batch_import_service import BatchImportExportService
@@ -22,6 +23,7 @@ from app.services.catalog_service import CatalogService
 from app.services.order_service import OrderService
 from app.services.payment_service import PaymentService
 from app.services.store_service import StoreService
+from app.services.ticket_service import TicketService
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +83,7 @@ class AuthMiddleware(BaseMiddleware):
             data["order_service"] = OrderService(order_repo, product_repo)
             data["payment_service"] = PaymentService(PaymentRepository(session), order_repo)
             data["store_service"] = StoreService(StoreSettingsRepository(session))
+            data["ticket_service"] = TicketService(TicketRepository(session), order_repo)
             data["customer_agent"] = self._customer_agent
             data["admin_agent"] = self._admin_agent
             data["auth"] = auth_context

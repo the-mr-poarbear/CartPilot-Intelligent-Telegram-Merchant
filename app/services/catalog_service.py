@@ -143,6 +143,46 @@ class CatalogService:
         categories = await self._categories.list_categories(parent_id=parent_id)
         return [CategoryRead.model_validate(c) for c in categories]
 
+    async def get_categories_tree(
+        self,
+        parent_id: int | None = None,
+    ) -> list[dict[str, object]]:
+        """Return nested categories with cycle-safe ``path`` strings for LLM discovery."""
+        if parent_id is not None:
+            await self._require_category(parent_id)
+            descendant_ids = set(await self._categories.get_descendant_ids(parent_id))
+            descendant_ids.discard(parent_id)
+        else:
+            descendant_ids = None
+
+        all_categories = await self._categories.list_all()
+        by_id = {c.id: c for c in all_categories}
+
+        def _build_path(cat_id: int) -> str:
+            parts: list[str] = []
+            seen: set[int] = set()
+            current_id: int | None = cat_id
+            while current_id is not None and current_id not in seen:
+                node = by_id.get(current_id)
+                if node is None:
+                    break
+                seen.add(current_id)
+                parts.append(node.name)
+                current_id = node.parent_id
+            parts.reverse()
+            return " > ".join(parts)
+
+        results: list[dict[str, object]] = []
+        for cat in all_categories:
+            if descendant_ids is not None and cat.id not in descendant_ids:
+                continue
+            item = CategoryRead.model_validate(cat).model_dump(mode="json")
+            item["path"] = _build_path(cat.id)
+            results.append(item)
+
+        results.sort(key=lambda row: str(row["path"]))
+        return results
+
     async def get_category_details(self, category_id: int) -> CategoryDetailRead:
         category = await self._require_category(category_id)
         attrs = await self._categories.list_attributes(category_id)
@@ -238,6 +278,49 @@ class CatalogService:
         await self._require_category(category_id)
         attrs = await self._categories.list_attributes(category_id)
         return [CategoryArgRead.model_validate(a) for a in attrs]
+
+    async def get_attribute_values(
+        self,
+        *,
+        arg_name: str,
+        category_id: int | None = None,
+        include_subcategories: bool = True,
+        in_stock_only: bool = True,
+    ) -> dict[str, object]:
+        """Return actual distinct values used by active products for an attribute."""
+        normalized_name = arg_name.strip().lower().replace(" ", "_")
+        if not normalized_name:
+            raise ValidationError("arg_name cannot be empty.")
+
+        category_ids: list[int] | None = None
+        if category_id is not None:
+            await self._require_category(category_id)
+            if include_subcategories:
+                category_ids = await self._categories.get_descendant_ids(category_id)
+            else:
+                category_ids = [category_id]
+
+        keys = await self._categories.list_attributes_by_name(
+            normalized_name, category_ids=category_ids
+        )
+        if not keys:
+            raise NotFoundError(f"Attribute '{normalized_name}' not found.")
+
+        arg_ids = [k.id for k in keys]
+        values = await self._products.get_distinct_attribute_values(
+            arg_ids=arg_ids,
+            category_ids=category_ids,
+            in_stock_only=in_stock_only,
+        )
+        first_key = keys[0]
+        return {
+            "arg_name": normalized_name,
+            "data_type": first_key.data_type.value,
+            "unit": first_key.unit,
+            "allowed_values": first_key.allowed_values,
+            "values": values,
+            "in_stock_only": in_stock_only,
+        }
 
     # --- Products ---
 

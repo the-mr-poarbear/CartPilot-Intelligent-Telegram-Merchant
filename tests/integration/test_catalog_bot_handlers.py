@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 from aiogram.types import Update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.bot import messages as msg
 from app.repositories.user_repository import UserRepository
 from app.services.auth_service import AuthService
 
@@ -19,11 +20,13 @@ async def test_catalog_slash_commands_end_to_end(
 
     dispatcher = bot_dispatcher
     sent_texts: list[str] = []
+    sent_markups: list[object] = []
 
     async def _fake_bot_call(method: object, **_kwargs: object) -> bool:
         text = getattr(method, "text", None)
         if text is not None:
             sent_texts.append(text)
+            sent_markups.append(getattr(method, "reply_markup", None))
         return True
 
     fake_bot = AsyncMock()
@@ -47,34 +50,38 @@ async def test_catalog_slash_commands_end_to_end(
 
     # Customer denied on /addcategory
     await dispatcher.feed_update(fake_bot, _msg(1, 950099, "/addcategory Hacks"))
-    assert "do not have permission" in sent_texts[-1]
+    assert sent_texts[-1] == msg.PERMISSION_DENIED
 
     # Owner creates category -> attribute -> product -> adjusts stock -> archives
     await dispatcher.feed_update(fake_bot, _msg(2, 950001, "/addcategory Audio | Headphones"))
-    assert "Created category" in sent_texts[-1]
+    assert sent_texts[-1] == msg.CATEGORY_CREATED.format(category_id=1, name="Audio")
     assert "Audio" in sent_texts[-1]
 
     await dispatcher.feed_update(
         fake_bot, _msg(3, 950001, "/addattr 1 | wireless | boolean | true | true")
     )
-    assert "Added attribute" in sent_texts[-1]
+    assert sent_texts[-1] == msg.ATTR_CREATED.format(
+        arg_name="wireless", data_type="boolean", category_id=1
+    )
 
     await dispatcher.feed_update(
         fake_bot,
         _msg(4, 950001, "/addproduct 1 | Pilot Buds | 2500000 | 10 | ANC earbuds | wireless=true"),
     )
-    assert "Product created!" in sent_texts[-1]
+    assert sent_texts[-1].startswith(msg.PRODUCT_CREATED_PREFIX)
     assert "Pilot Buds" in sent_texts[-1]
 
     # Customer can browse /categories, /category, /products, /product
     await dispatcher.feed_update(fake_bot, _msg(5, 950099, "/categories"))
-    assert "Audio" in sent_texts[-1]
+    cat_buttons = [btn.text for row in sent_markups[-1].inline_keyboard for btn in row]  # type: ignore[union-attr]
+    assert any("Audio" in label for label in cat_buttons)
 
     await dispatcher.feed_update(fake_bot, _msg(6, 950099, "/category 1"))
     assert "wireless" in sent_texts[-1]
 
     await dispatcher.feed_update(fake_bot, _msg(7, 950099, "/products pilot"))
-    assert "Pilot Buds" in sent_texts[-1]
+    prod_buttons = [btn.text for row in sent_markups[-1].inline_keyboard for btn in row]  # type: ignore[union-attr]
+    assert any("Pilot Buds" in label for label in prod_buttons)
 
     await dispatcher.feed_update(fake_bot, _msg(8, 950099, "/product 1"))
     assert "2,500,000" in sent_texts[-1]
@@ -85,7 +92,7 @@ async def test_catalog_slash_commands_end_to_end(
     assert "15" in sent_texts[-1]
 
     await dispatcher.feed_update(fake_bot, _msg(10, 950001, "/archiveproduct 1"))
-    assert "Archived product" in sent_texts[-1]
+    assert sent_texts[-1] == msg.PRODUCT_ARCHIVED.format(product_id=1, name="Pilot Buds")
 
     # Customer can no longer see archived product
     await dispatcher.feed_update(fake_bot, _msg(11, 950099, "/product 1"))

@@ -7,6 +7,7 @@ from aiogram.filters import Command, CommandObject
 from aiogram.types import CallbackQuery, Message
 from pydantic import ValidationError as PydanticValidationError
 
+from app.bot import messages as msg
 from app.bot.filters.role import HasPermissionFilter
 from app.bot.keyboards.payment import (
     PaymentReceiptConfirmCallback,
@@ -32,7 +33,7 @@ from app.services.store_service import StoreService
 logger = logging.getLogger(__name__)
 router = Router(name="payment")
 
-_DENIED_MESSAGE = "You do not have permission to perform this action."
+_DENIED_MESSAGE = msg.PERMISSION_DENIED
 
 _RECEIPT_KEYWORDS = (
     "رسید کارت به کارت",
@@ -62,23 +63,19 @@ def _looks_like_payment_receipt(text: str | None) -> bool:
 def format_store_payment_info(store: StoreSettingsRead) -> str:
     """Format store bank card info for Telegram HTML messages."""
     if not store.is_payment_configured:
-        return (
-            "Payment card details have not been configured yet. "
-            "Please contact the store administrator."
-        )
-    lines = [f"<b>Payment Information — {html.escape(store.store_name)}</b>"]
+        return msg.STORE_CARD_NOT_CONFIGURED
+    lines = [msg.STORE_PAYMENT_HEADER.format(store_name=html.escape(store.store_name))]
     if store.bank_name:
-        lines.append(f"Bank: {html.escape(store.bank_name)}")
-    lines.append(f"Card number: <code>{html.escape(store.card_number or '')}</code>")
-    lines.append(f"Card holder: {html.escape(store.card_holder_name or '')}")
+        lines.append(msg.STORE_BANK_LINE.format(bank_name=html.escape(store.bank_name)))
+    lines.append(msg.STORE_CARD_LINE.format(card_number=html.escape(store.card_number or "")))
+    lines.append(
+        msg.STORE_HOLDER_LINE.format(card_holder_name=html.escape(store.card_holder_name or ""))
+    )
     if store.iban:
-        lines.append(f"IBAN / Shaba: <code>{html.escape(store.iban)}</code>")
+        lines.append(msg.STORE_IBAN_LINE.format(iban=html.escape(store.iban)))
     if store.payment_instructions:
         lines.append(f"\n{html.escape(store.payment_instructions)}")
-    lines.append(
-        "\nAfter transferring, send your receipt photo, PDF, or full text receipt "
-        "(or use <code>/pay &lt;order_id&gt; &lt;receipt&gt;</code>)."
-    )
+    lines.append(msg.STORE_PAYMENT_FOOTER)
     return "\n".join(lines)
 
 
@@ -127,7 +124,7 @@ async def notify_payment_verifiers(
         logger.warning("No active payment verifiers found to notify")
         return
 
-    text = "<b>New Payment Receipt</b>\n" + _format_payment_summary(
+    text = msg.PAYMENT_NEW_HEADER + _format_payment_summary(
         payment, customer_telegram_id=customer_telegram_id
     )
     keyboard = build_payment_verification_keyboard(payment.id)
@@ -189,9 +186,7 @@ async def handle_payment_photo(
     """Handle image payment receipt uploaded with caption ``/pay <order_id>``."""
     order_id = _parse_pay_caption(message.caption)
     if order_id is None or not message.photo:
-        await message.answer(
-            "Usage: upload a receipt photo with caption <code>/pay &lt;id&gt;</code>."
-        )
+        await message.answer(msg.PAY_PHOTO_USAGE)
         return
 
     file_id = message.photo[-1].file_id
@@ -212,9 +207,7 @@ async def handle_payment_photo(
         message.bot, auth_service, payment, customer_telegram_id=auth.telegram_id
     )
     await message.answer(
-        f"Receipt photo received for order <code>#{order_id}</code> "
-        f"(Payment <code>#{payment.id}</code>). "
-        "An administrator will review and verify your payment shortly."
+        msg.PAY_PHOTO_SUBMITTED.format(order_id=order_id, payment_id=payment.id)
     )
 
 
@@ -228,9 +221,7 @@ async def handle_payment_document(
     """Handle document payment receipt uploaded with caption ``/pay <order_id>``."""
     order_id = _parse_pay_caption(message.caption)
     if order_id is None or not message.document:
-        await message.answer(
-            "Usage: send a receipt file with caption <code>/pay &lt;id&gt;</code>."
-        )
+        await message.answer(msg.PAY_DOC_USAGE)
         return
 
     file_id = message.document.file_id
@@ -251,9 +242,7 @@ async def handle_payment_document(
         message.bot, auth_service, payment, customer_telegram_id=auth.telegram_id
     )
     await message.answer(
-        f"Receipt document received for order <code>#{order_id}</code> "
-        f"(Payment <code>#{payment.id}</code>). "
-        "An administrator will review and verify your payment shortly."
+        msg.PAY_DOC_SUBMITTED.format(order_id=order_id, payment_id=payment.id)
     )
 
 
@@ -269,17 +258,12 @@ async def cmd_pay_text(
     raw = (command.args or "").strip()
     parts = raw.split(maxsplit=1) if raw else []
     if len(parts) < 2:
-        await message.answer(
-            "<b>Submit Payment Proof</b>\n"
-            "• Text receipt: <code>/pay &lt;order_id&gt; &lt;tracking_code_or_note&gt;</code>\n"
-            "• Image / PDF receipt: upload the file with caption "
-            "<code>/pay &lt;order_id&gt;</code>"
-        )
+        await message.answer(msg.PAY_TEXT_USAGE)
         return
 
     order_token = parts[0].lstrip("#")
     if not order_token.isdigit() or int(order_token) <= 0:
-        await message.answer("order_id must be a positive integer.")
+        await message.answer(msg.ORDER_ID_INVALID)
         return
 
     order_id = int(order_token)
@@ -301,9 +285,7 @@ async def cmd_pay_text(
         message.bot, auth_service, payment, customer_telegram_id=auth.telegram_id
     )
     await message.answer(
-        f"Payment reference received for order <code>#{order_id}</code> "
-        f"(Payment <code>#{payment.id}</code>). "
-        "An administrator will review and verify your payment shortly."
+        msg.PAY_TEXT_SUBMITTED.format(order_id=order_id, payment_id=payment.id)
     )
 
 
@@ -316,7 +298,7 @@ async def cmd_pending_payments(
     """List pending payments with inline verification buttons for authorized admins."""
     payments = await payment_service.get_pending_payments(auth, limit=20)
     if not payments:
-        await message.answer("There are no pending payments to review.")
+        await message.answer(msg.PENDING_PAYMENTS_EMPTY)
         return
 
     can_verify = auth.has_permission(Permission.VERIFY_PAYMENTS)
@@ -360,21 +342,17 @@ async def handle_payment_verify_callback(
     try:
         if callback_data.action == "approve":
             result = await payment_service.approve_payment(auth, callback_data.payment_id)
-            decision_label = "✅ APPROVED"
-            customer_note = (
-                f"Your payment <code>#{result.payment.id}</code> for order "
-                f"<code>#{result.payment.order_id}</code> has been <b>approved</b>! "
-                "Your order is now confirmed."
+            decision_label = msg.PAYMENT_DECISION_APPROVED_LABEL
+            customer_note = msg.PAYMENT_APPROVED_CUSTOMER.format(
+                payment_id=result.payment.id,
+                order_id=result.payment.order_id,
             )
         else:
             result = await payment_service.reject_payment(auth, callback_data.payment_id)
-            decision_label = "❌ REJECTED"
-            customer_note = (
-                f"Your payment <code>#{result.payment.id}</code> for order "
-                f"<code>#{result.payment.order_id}</code> was <b>rejected</b>. "
-                "You can submit a new receipt using "
-                f"<code>/pay {result.payment.order_id} &lt;tracking_code&gt;</code> "
-                f"or upload a photo with caption <code>/pay {result.payment.order_id}</code>."
+            decision_label = msg.PAYMENT_DECISION_REJECTED_LABEL
+            customer_note = msg.PAYMENT_REJECTED_CUSTOMER.format(
+                payment_id=result.payment.id,
+                order_id=result.payment.order_id,
             )
     except CartPilotError as exc:
         await callback.answer(exc.message, show_alert=True)
@@ -387,9 +365,10 @@ async def handle_payment_verify_callback(
         return
 
     actor_label = html.escape(f"@{auth.username}" if auth.username else str(auth.telegram_id))
-    stamp = (
-        f"\n\n<b>{decision_label}</b> by {actor_label} "
-        f"(order state: <code>{result.order_state.value}</code>)"
+    stamp = msg.PAYMENT_DECISION_STAMP.format(
+        decision_label=decision_label,
+        actor_label=actor_label,
+        order_state=result.order_state.value,
     )
 
     if isinstance(callback.message, Message):
@@ -403,7 +382,12 @@ async def handle_payment_verify_callback(
         except Exception:
             logger.debug("Could not update verification message text", exc_info=True)
 
-    await callback.answer(f"Payment #{result.payment.id} {result.payment.status.value}.")
+    await callback.answer(
+        msg.PAYMENT_DECISION_TOAST.format(
+            payment_id=result.payment.id,
+            status=result.payment.status.value,
+        )
+    )
 
     if result.customer_telegram_id and callback.bot is not None:
         try:
@@ -445,10 +429,7 @@ async def cmd_setcard(
     raw = (command.args or "").strip()
     parts = [p.strip() for p in raw.split("|")] if raw else []
     if len(parts) < 2 or not parts[0] or not parts[1]:
-        await message.answer(
-            "Usage: <code>/setcard &lt;card_number&gt; | &lt;card_holder_name&gt; | "
-            "[bank_name] | [iban] | [note]</code>"
-        )
+        await message.answer(msg.SETCARD_USAGE)
         return
 
     try:
@@ -466,7 +447,7 @@ async def cmd_setcard(
         await message.answer(html.escape(str(exc)))
         return
 
-    await message.answer("Updated store payment info!\n\n" + format_store_payment_info(saved))
+    await message.answer(msg.SETCARD_UPDATED_PREFIX + format_store_payment_info(saved))
 
 
 @router.message(Command("setcard"))
@@ -505,10 +486,7 @@ async def _prompt_receipt_confirmation(
     awaiting = [o for o in orders if o.state == OrderState.AWAITING_PAYMENT]
 
     if not awaiting:
-        await message.answer(
-            f"I received your {kind_label}, but you don't have any orders awaiting payment "
-            "right now. Use /orders to check your orders."
-        )
+        await message.answer(msg.RECEIPT_NO_AWAITING_ORDERS.format(kind_label=kind_label))
         return
 
     # Limit inline buttons so the message stays compact.
@@ -516,16 +494,12 @@ async def _prompt_receipt_confirmation(
     keyboard = build_receipt_confirm_keyboard(shown)
     if len(shown) == 1:
         order = shown[0]
-        prompt = (
-            f"You have order <code>#{order.id}</code> awaiting payment "
-            f"(<code>{_format_money(order.total_cost)}</code>).\n"
-            "Should I submit this as your payment receipt?"
+        prompt = msg.RECEIPT_CONFIRM_SINGLE.format(
+            order_id=order.id,
+            total=_format_money(order.total_cost),
         )
     else:
-        prompt = (
-            "You have multiple orders awaiting payment. "
-            "Which order is this payment receipt for?"
-        )
+        prompt = msg.RECEIPT_CONFIRM_MULTIPLE
     # Reply directly to the uploaded media/text so the callback can read it verbatim.
     await message.reply(prompt, reply_markup=keyboard)
 
@@ -542,13 +516,10 @@ async def handle_receipt_confirm_callback(
     if callback_data.order_id == 0:
         if isinstance(callback.message, Message):
             try:
-                await callback.message.edit_text(
-                    "Payment receipt submission cancelled.",
-                    reply_markup=None,
-                )
+                await callback.message.edit_text(msg.RECEIPT_CANCELLED, reply_markup=None)
             except Exception:
                 logger.debug("Could not edit cancelled receipt message", exc_info=True)
-        await callback.answer("Cancelled.")
+        await callback.answer(msg.CANCELLED_TOAST)
         return
 
     original = (
@@ -564,10 +535,7 @@ async def handle_receipt_confirm_callback(
         attachment = original.text
         att_type = PaymentAttachmentType.TEXT
     else:
-        await callback.answer(
-            "Could not find the original receipt. Please submit it again with /pay <id>.",
-            show_alert=True,
-        )
+        await callback.answer(msg.RECEIPT_ORIGINAL_MISSING, show_alert=True)
         return
 
     try:
@@ -594,11 +562,12 @@ async def handle_receipt_confirm_callback(
     if isinstance(callback.message, Message):
         try:
             await callback.message.edit_text(
-                f"Receipt submitted for order <code>#{payment.order_id}</code> "
-                f"(Payment <code>#{payment.id}</code>). "
-                "An administrator will review and verify your payment shortly.",
+                msg.PAY_CONFIRMED_SUBMITTED.format(
+                    order_id=payment.order_id,
+                    payment_id=payment.id,
+                ),
                 reply_markup=None,
             )
         except Exception:
             logger.debug("Could not update confirmation message", exc_info=True)
-    await callback.answer("Receipt submitted!")
+    await callback.answer(msg.RECEIPT_SUBMITTED_TOAST)

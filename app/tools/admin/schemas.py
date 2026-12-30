@@ -4,12 +4,19 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from app.models.enums import CategoryArgDataType, OrderState
+from app.models.enums import CategoryArgDataType, OrderState, TicketStatus
 from app.schemas.catalog import InventoryOperation, ProductSortBy
 
 
 class AdminGetCategoriesInput(BaseModel):
     parent_category_id: int | None = Field(default=None, gt=0)
+    include_subcategories: bool = Field(
+        default=True,
+        description=(
+            "When true (default), return all nested descendant categories with full `path` "
+            "strings. Set false to return direct children only."
+        ),
+    )
 
 
 class AdminAddCategoryInput(BaseModel):
@@ -150,3 +157,44 @@ class AdminExportCsvInput(BaseModel):
     table: Literal["categories", "attrs", "products"] = Field(
         description="Which catalog table to export as a downloadable CSV file."
     )
+
+
+class AdminRequestCsvImportInput(BaseModel):
+    table: Literal["categories", "attrs", "products", "choose"] = Field(
+        default="choose",
+        description=(
+            "Target table for CSV import ('categories', 'attrs', 'products'), or 'choose' to "
+            "show all three buttons."
+        ),
+    )
+
+
+class AdminGetTicketsInput(BaseModel):
+    status: TicketStatus | None = Field(default=None)
+    limit: int = Field(default=10, ge=1, le=50)
+    offset: int = Field(default=0, ge=0)
+
+
+class AdminTicketIdInput(BaseModel):
+    ticket_id: int = Field(gt=0)
+
+
+class AdminSetCardInput(BaseModel):
+    card_number: str = Field(
+        min_length=8,
+        max_length=32,
+        description="Store bank card number shown to customers for transfers.",
+    )
+    card_holder_name: str = Field(
+        min_length=2,
+        max_length=120,
+        description="Full name of the bank card holder.",
+    )
+    bank_name: str | None = Field(default=None, max_length=120)
+    iban: str | None = Field(default=None, max_length=40, description="Optional IBAN / Shaba.")
+    payment_instructions: str | None = Field(
+        default=None,
+        max_length=2000,
+        description="Optional transfer note shown below the card details.",
+    )
+    store_name: str | None = Field(default=None, min_length=1, max_length=120)

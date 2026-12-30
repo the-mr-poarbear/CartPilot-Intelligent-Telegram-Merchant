@@ -4,6 +4,7 @@ from aiogram import Router
 from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 
+from app.bot import messages as msg
 from app.bot.filters.role import HasPermissionFilter
 from app.core.exceptions import CartPilotError
 from app.core.permissions import Permission
@@ -13,7 +14,7 @@ from app.services.auth_service import AuthService
 
 router = Router(name="admin")
 
-_DENIED_MESSAGE = "You do not have permission to perform this action."
+_DENIED_MESSAGE = msg.PERMISSION_DENIED
 
 
 def _parse_telegram_id(raw: str) -> int | None:
@@ -34,21 +35,19 @@ async def cmd_addadmin(
     """Grant ``admin`` or ``support`` role to a Telegram user ID (owner only)."""
     args = (command.args or "").split()
     if not args or len(args) > 2:
-        await message.answer("Usage: <code>/addadmin &lt;telegram_id&gt; [admin|support]</code>")
+        await message.answer(msg.ADDADMIN_USAGE)
         return
 
     target_id = _parse_telegram_id(args[0])
     if target_id is None:
-        await message.answer("Please provide a valid positive numeric Telegram ID.")
+        await message.answer(msg.ADDADMIN_INVALID_ID)
         return
 
     role_name = args[1].lower() if len(args) == 2 else UserRole.ADMIN.value
     try:
         role = UserRole(role_name)
     except ValueError:
-        await message.answer(
-            "Invalid role. Allowed values: <code>admin</code>, <code>support</code>."
-        )
+        await message.answer(msg.ADDADMIN_INVALID_ROLE)
         return
 
     try:
@@ -58,8 +57,7 @@ async def cmd_addadmin(
         return
 
     await message.answer(
-        f"Updated Telegram user <code>{user.telegram_id}</code> to role "
-        f"<code>{user.role.value}</code>."
+        msg.ADDADMIN_SUCCESS.format(telegram_id=user.telegram_id, role=user.role.value)
     )
 
 
@@ -78,12 +76,12 @@ async def cmd_removeadmin(
     """Revoke staff role from a Telegram user ID (owner only)."""
     args = (command.args or "").split()
     if len(args) != 1:
-        await message.answer("Usage: <code>/removeadmin &lt;telegram_id&gt;</code>")
+        await message.answer(msg.REMOVEADMIN_USAGE)
         return
 
     target_id = _parse_telegram_id(args[0])
     if target_id is None:
-        await message.answer("Please provide a valid positive numeric Telegram ID.")
+        await message.answer(msg.ADDADMIN_INVALID_ID)
         return
 
     try:
@@ -93,8 +91,7 @@ async def cmd_removeadmin(
         return
 
     await message.answer(
-        f"Removed staff privileges from Telegram user <code>{user.telegram_id}</code>. "
-        f"Current role: <code>{user.role.value}</code>."
+        msg.REMOVEADMIN_SUCCESS.format(telegram_id=user.telegram_id, role=user.role.value)
     )
 
 
@@ -117,13 +114,13 @@ async def cmd_admins(
         return
 
     if not staff:
-        await message.answer("No staff accounts found.")
+        await message.answer(msg.ADMINS_EMPTY)
         return
 
-    lines = ["<b>Staff Accounts</b>"]
+    lines = [msg.ADMINS_TITLE]
     for user in staff:
         username_part = f" (@{html.escape(user.username)})" if user.username else ""
-        status_part = "" if user.is_active else " [inactive]"
+        status_part = "" if user.is_active else msg.ADMINS_INACTIVE_TAG
         lines.append(
             f"• <code>{user.telegram_id}</code>{username_part} — "
             f"<code>{user.role.value}</code>{status_part}"

@@ -1,11 +1,24 @@
 from decimal import Decimal
 
-from sqlalchemy import exists, or_, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.catalog import Product, ProductMedia, ProductsArgs
 from app.schemas.catalog import ProductSortBy
+
+
+def _normalize_search_text(text: str) -> str:
+    """Normalize Persian ZWNJ and Arabic variants for forgiving keyword matching."""
+    return text.replace("\u200c", "").replace("\u064a", "\u06cc").replace("\u0643", "\u06a9")
+
+
+def _sql_normalized(column: object):  # type: ignore[no-untyped-def]
+    return func.replace(
+        func.replace(func.replace(column, "\u200c", ""), "\u064a", "\u06cc"),
+        "\u0643",
+        "\u06a9",
+    )
 
 
 def _escape_like(value: str) -> str:
@@ -106,6 +119,30 @@ class ProductRepository:
         await self._session.delete(media_item)
         await self._session.flush()
 
+    async def get_distinct_attribute_values(
+        self,
+        *,
+        arg_ids: list[int],
+        category_ids: list[int] | None = None,
+        in_stock_only: bool = True,
+    ) -> list[str]:
+        """Return distinct active-product values for the given attribute definition IDs."""
+        if not arg_ids:
+            return []
+        stmt = (
+            select(ProductsArgs.arg_value)
+            .join(Product, Product.id == ProductsArgs.product_id)
+            .where(ProductsArgs.arg_id.in_(arg_ids), Product.is_active.is_(True))
+            .distinct()
+            .order_by(ProductsArgs.arg_value.asc())
+        )
+        if category_ids is not None:
+            stmt = stmt.where(Product.category_id.in_(category_ids))
+        if in_stock_only:
+            stmt = stmt.where(Product.inventory > 0)
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
     async def find_products(
         self,
         *,
@@ -134,11 +171,12 @@ class ProductRepository:
         if in_stock_only:
             stmt = stmt.where(Product.inventory > 0)
         if keyword:
-            pattern = f"%{_escape_like(keyword)}%"
+            normalized_keyword = _normalize_search_text(keyword.strip())
+            pattern = f"%{_escape_like(normalized_keyword)}%"
             stmt = stmt.where(
                 or_(
-                    Product.name.ilike(pattern, escape="\\"),
-                    Product.description.ilike(pattern, escape="\\"),
+                    _sql_normalized(Product.name).ilike(pattern, escape="\\"),
+                    _sql_normalized(Product.description).ilike(pattern, escape="\\"),
                 )
             )
         if attribute_filters:

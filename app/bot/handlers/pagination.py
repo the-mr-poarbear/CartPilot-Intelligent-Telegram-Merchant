@@ -8,6 +8,8 @@ from aiogram.types import CallbackQuery, Message
 
 from app.agents.admin.agent import AdminAgent
 from app.agents.customer.agent import CustomerAgent
+from app.bot import messages as msg
+from app.bot.keyboards.browse import build_products_keyboard
 from app.bot.keyboards.pagination import PageCallback, build_pagination_keyboard
 from app.core.exceptions import CartPilotError
 from app.core.permissions import Permission
@@ -22,7 +24,7 @@ from app.services.payment_service import PaymentService
 logger = logging.getLogger(__name__)
 router = Router(name="pagination")
 
-_DENIED_MESSAGE = "You do not have permission to perform this action."
+_DENIED_MESSAGE = msg.PERMISSION_DENIED
 
 
 def _fmt_money(amount: Decimal) -> str:
@@ -67,7 +69,7 @@ async def handle_pagination_callback(
     offset = max(0, callback_data.offset)
 
     try:
-        text, has_more = await _fetch_page_and_sync_state(
+        text, has_more, custom_keyboard = await _fetch_page_and_sync_state(
             resource=resource,
             limit=limit,
             offset=offset,
@@ -83,7 +85,7 @@ async def handle_pagination_callback(
         await callback.answer(exc.message, show_alert=True)
         return
 
-    keyboard = build_pagination_keyboard(
+    keyboard = custom_keyboard or build_pagination_keyboard(
         resource=resource,
         offset=offset,
         limit=limit,
@@ -109,14 +111,15 @@ async def _fetch_page_and_sync_state(
     payment_service: PaymentService,
     customer_agent: CustomerAgent | None,
     admin_agent: AdminAgent | None,
-) -> tuple[str, bool]:
+) -> tuple[str, bool, Any]:
     page_num = (offset // max(1, limit)) + 1
 
     # --- Customer resources ---
     if resource == "c_products":
         saved = await customer_agent.get_state_values(auth.telegram_id) if customer_agent else {}
+        raw_criteria = saved.get("search_criteria") or {}
         filters = _build_product_filters(
-            saved.get("search_criteria") or {},
+            raw_criteria,
             limit=limit,
             offset=offset,
         )
@@ -129,7 +132,7 @@ async def _fetch_page_and_sync_state(
                     "rank": idx,
                     "product_id": p.id,
                     "name": p.name,
-                    "price": str(p.price),
+                    "price": _fmt_money(p.price),
                     "inventory": p.inventory,
                     "category": p.category_name,
                 }
@@ -139,6 +142,13 @@ async def _fetch_page_and_sync_state(
                 auth.telegram_id,
                 {
                     "last_search_results": summaries,
+                    "current_view": {
+                        "type": "product_list",
+                        "category_id": raw_criteria.get("category_id"),
+                        "offset": offset,
+                        "limit": limit,
+                        "include_subcategories": True,
+                    },
                     "last_pagination": {
                         "resource": "c_products",
                         "offset": offset,
@@ -147,16 +157,16 @@ async def _fetch_page_and_sync_state(
                     },
                 },
             )
-        lines = [f"<b>Products — Page {page_num}</b>"]
-        if not items:
-            lines.append("<i>No products on this page.</i>")
-        for idx, p in enumerate(items, start=1):
-            lines.append(
-                f"{idx}. <code>#{p.id}</code> <b>{html.escape(p.name)}</b> — "
-                f"<code>{_fmt_money(p.price)}</code> (stock: {p.inventory})"
-            )
-        lines.append("\nUse <code>/product &lt;id&gt;</code> for details.")
-        return "\n".join(lines), has_more
+        kb = build_products_keyboard(
+            items,
+            offset=offset,
+            limit=limit,
+            has_more=has_more,
+            back_category_id=raw_criteria.get("category_id"),
+        )
+        header = msg.PRODUCTS_PAGE_TITLE.format(page_num=page_num)
+        body = msg.PRODUCTS_NONE_ON_PAGE if not items else msg.PRODUCTS_TAP_HINT
+        return header + body, has_more, kb
 
     if resource == "c_orders":
         raw = await order_service.list_own_orders(
@@ -189,15 +199,15 @@ async def _fetch_page_and_sync_state(
                     },
                 },
             )
-        lines = [f"<b>Your Orders — Page {page_num}</b>"]
+        lines = [msg.ORDERS_PAGE_TITLE.format(page_num=page_num)]
         if not orders:
-            lines.append("<i>No orders on this page.</i>")
+            lines.append(msg.ORDERS_PAGE_EMPTY)
         for idx, o in enumerate(orders, start=1):
             lines.append(
                 f"{idx}. <code>#{o.id}</code> — <code>{o.state.value}</code> — "
                 f"<code>{_fmt_money(o.total_cost)}</code> ({len(o.items)} item(s))"
             )
-        return "\n".join(lines), has_more
+        return "\n".join(lines), has_more, None
 
     # --- Admin resources (strict RBAC checks!) ---
     if resource == "a_products":
@@ -235,14 +245,14 @@ async def _fetch_page_and_sync_state(
                     },
                 },
             )
-        lines = [f"<b>Admin Products — Page {page_num}</b>"]
+        lines = [msg.ADMIN_PRODUCTS_PAGE_TITLE.format(page_num=page_num)]
         for idx, p in enumerate(items, start=1):
             tag = "" if p.is_active else " [archived]"
             lines.append(
                 f"{idx}. <code>#{p.id}</code> <b>{html.escape(p.name)}</b>{tag} — "
                 f"<code>{_fmt_money(p.price)}</code> (stock: {p.inventory})"
             )
-        return "\n".join(lines), has_more
+        return "\n".join(lines), has_more, None
 
     if resource == "a_orders":
         AuthService.authorize(auth, Permission.VIEW_ORDERS)
@@ -281,13 +291,13 @@ async def _fetch_page_and_sync_state(
                     },
                 },
             )
-        lines = [f"<b>Orders — Page {page_num}</b>"]
+        lines = [msg.ADMIN_ORDERS_PAGE_TITLE.format(page_num=page_num)]
         for idx, o in enumerate(orders, start=1):
             lines.append(
                 f"{idx}. <code>#{o.id}</code> (user #{o.user_id}) — "
                 f"<code>{o.state.value}</code> — <code>{_fmt_money(o.total_cost)}</code>"
             )
-        return "\n".join(lines), has_more
+        return "\n".join(lines), has_more, None
 
     if resource == "a_customers":
         AuthService.authorize(auth, Permission.VIEW_CUSTOMERS)
@@ -310,11 +320,11 @@ async def _fetch_page_and_sync_state(
                     }
                 },
             )
-        lines = [f"<b>Customers — Page {page_num}</b>"]
+        lines = [msg.ADMIN_CUSTOMERS_PAGE_TITLE.format(page_num=page_num)]
         for idx, c in enumerate(customers, start=1):
             uname = f" (@{html.escape(c.username)})" if c.username else ""
             lines.append(f"{idx}. <code>#{c.id}</code> TG:{c.telegram_id}{uname}")
-        return "\n".join(lines), has_more
+        return "\n".join(lines), has_more, None
 
     if resource == "a_payments":
         AuthService.authorize(auth, Permission.VIEW_PAYMENTS)
@@ -337,12 +347,12 @@ async def _fetch_page_and_sync_state(
                     }
                 },
             )
-        lines = [f"<b>Pending Payments — Page {page_num}</b>"]
+        lines = [msg.ADMIN_PAYMENTS_PAGE_TITLE.format(page_num=page_num)]
         for idx, p in enumerate(payments, start=1):
             lines.append(
                 f"{idx}. Payment <code>#{p.id}</code> (Order #{p.order_id}) — "
                 f"<code>{_fmt_money(p.amount)}</code>"
             )
-        return "\n".join(lines), has_more
+        return "\n".join(lines), has_more, None
 
-    return "Unknown pagination resource.", False
+    return msg.PAGINATION_UNKNOWN_RESOURCE, False, None

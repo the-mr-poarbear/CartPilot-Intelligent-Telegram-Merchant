@@ -3,6 +3,7 @@ from typing import Literal
 from aiogram.filters.callback_data import CallbackData
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from app.bot import messages as msg
 from app.schemas.order import OrderRead
 
 
@@ -28,14 +29,14 @@ def build_payment_verification_keyboard(payment_id: int) -> InlineKeyboardMarkup
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="✅ Approve payment",
+                    text=msg.BTN_APPROVE_PAYMENT,
                     callback_data=PaymentVerifyCallback(
                         payment_id=payment_id,
                         action="approve",
                     ).pack(),
                 ),
                 InlineKeyboardButton(
-                    text="❌ Reject payment",
+                    text=msg.BTN_REJECT_PAYMENT,
                     callback_data=PaymentVerifyCallback(
                         payment_id=payment_id,
                         action="reject",
@@ -58,7 +59,7 @@ def build_receipt_confirm_keyboard(orders: list[OrderRead]) -> InlineKeyboardMar
         rows.append(
             [
                 InlineKeyboardButton(
-                    text=f"✅ Order #{order.id} ({total})",
+                    text=msg.BTN_ORDER_CONFIRM.format(order_id=order.id, total=total),
                     callback_data=PaymentReceiptConfirmCallback(order_id=order.id).pack(),
                 )
             ]
@@ -66,7 +67,7 @@ def build_receipt_confirm_keyboard(orders: list[OrderRead]) -> InlineKeyboardMar
     rows.append(
         [
             InlineKeyboardButton(
-                text="❌ Cancel",
+                text=msg.BTN_CANCEL,
                 callback_data=PaymentReceiptConfirmCallback(order_id=0).pack(),
             )
         ]

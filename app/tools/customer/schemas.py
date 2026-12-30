@@ -12,12 +12,37 @@ class GetCategoriesInput(BaseModel):
     parent_category_id: int | None = Field(
         default=None,
         gt=0,
-        description="Optional parent category ID. Omit to list top-level categories.",
+        description="Optional parent category ID. Omit to browse from the root.",
+    )
+    include_subcategories: bool = Field(
+        default=True,
+        description=(
+            "When true (default), return all nested descendant categories with full `path` "
+            "strings. Set false to return direct children only."
+        ),
     )
 
 
 class GetCategoryAttributesInput(BaseModel):
     category_id: int = Field(gt=0, description="Numeric ID of the category.")
+
+
+class GetAttributeValuesInput(BaseModel):
+    arg_name: str = Field(
+        min_length=1,
+        max_length=100,
+        description="Attribute identifier (e.g. 'brand', 'color', 'ram_gb').",
+    )
+    category_id: int | None = Field(
+        default=None,
+        gt=0,
+        description="Optional category ID to scope distinct values to that category tree.",
+    )
+    include_subcategories: bool = Field(default=True)
+    in_stock_only: bool = Field(
+        default=True,
+        description="When true, return values present on currently in-stock active products.",
+    )
 
 
 class FindProductsInput(BaseModel):
@@ -111,3 +136,16 @@ class SubmitPaymentProofInput(BaseModel):
 
 class EmptyInput(BaseModel):
     """Empty parameter schema for context-free read tools."""
+
+
+class AskHumanInput(BaseModel):
+    reason: str = Field(
+        min_length=3,
+        max_length=2000,
+        description="Brief summary of the customer's issue requiring human assistance.",
+    )
+    order_id: int | None = Field(
+        default=None,
+        gt=0,
+        description="Optional order ID related to the issue (must belong to this customer).",
+    )

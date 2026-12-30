@@ -113,6 +113,8 @@ class LiteLLMClient:
             "api_key": self._settings.llm_api_key,
             "temperature": self._temperature,
             "timeout": self._timeout_seconds,
+            # Disable SDK-level retries so only our bounded backoff loop retries 429s.
+            "max_retries": 0,
         }
         if api_base:
             kwargs["api_base"] = api_base

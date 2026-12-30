@@ -217,6 +217,11 @@ class AuthService:
         staff = await self._users.list_by_roles([UserRole.OWNER, UserRole.ADMIN])
         return [u.telegram_id for u in staff if u.is_active]
 
+    async def list_support_telegram_ids(self) -> list[int]:
+        """Return numeric Telegram IDs of active staff who can handle support tickets."""
+        staff = await self._users.list_by_roles([UserRole.OWNER, UserRole.ADMIN, UserRole.SUPPORT])
+        return [u.telegram_id for u in staff if u.is_active]
+
     async def get_customers(
         self,
         actor: AuthContext,

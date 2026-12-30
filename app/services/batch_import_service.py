@@ -106,6 +106,26 @@ def _parse_decimal(raw: str | None, field_name: str) -> Decimal:
     return value
 
 
+def detect_csv_table(raw_bytes: bytes) -> str | None:
+    """Infer CSV target table (``categories``, ``attrs``, or ``products``) from its headers."""
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return None
+    reader = csv.reader(io.StringIO(text))
+    headers = next(reader, None)
+    if not headers:
+        return None
+    cols = {h.strip().lower() for h in headers if h}
+    if {"arg_name", "data_type"} <= cols:
+        return "attrs"
+    if {"price", "inventory"} <= cols:
+        return "products"
+    if "name" in cols and ("parent_id" in cols or "description" in cols):
+        return "categories"
+    return None
+
+
 def _decode_csv(raw_bytes: bytes) -> csv.DictReader[str]:
     try:
         text = raw_bytes.decode("utf-8-sig")

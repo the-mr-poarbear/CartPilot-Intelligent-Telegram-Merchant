@@ -14,6 +14,8 @@ class CustomerAgentState(TypedDict, total=False):
     last_search_results: list[dict[str, Any]]
     last_order_results: list[dict[str, Any]]
     last_pagination: dict[str, Any] | None
+    current_view: dict[str, Any] | None
+    ui_view: dict[str, Any] | None
     pending_question: str | None
     active_order_id: int | None
     messages: list[dict[str, Any]]

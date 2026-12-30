@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 from aiogram.types import Update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.bot import messages as msg
 from app.bot.keyboards.payment import PaymentVerifyCallback
 from app.repositories.category_repository import CategoryRepository
 from app.repositories.product_repository import ProductRepository
@@ -119,12 +120,14 @@ async def test_payment_text_photo_and_inline_callbacks_end_to_end(
     # Customer submits TEXT payment receipt via /pay
     await dispatcher.feed_update(fake_bot, _msg(1, 960099, f"/pay {order.id} TRK-889900"))
     assert any("TRK-889900" in t for t in sent_texts)
-    assert any("Payment reference received" in t for t in sent_texts)
+    assert any(
+        msg.PAY_TEXT_SUBMITTED.format(order_id=order.id, payment_id=1) == t for t in sent_texts
+    )
 
     # Customer tries to click Approve callback -> denied
     approve_data = PaymentVerifyCallback(payment_id=1, action="approve").pack()
     await dispatcher.feed_update(fake_bot, _cb(2, 960099, approve_data))
-    assert "do not have permission" in callback_answers[-1]
+    assert callback_answers[-1] == msg.PERMISSION_DENIED
 
     # Owner approves via inline button callback
     await dispatcher.feed_update(fake_bot, _cb(3, 960001, approve_data))
@@ -276,7 +279,10 @@ async def test_untagged_photo_asks_confirmation_then_submits(
     )
     await bot_dispatcher.feed_update(fake_bot, photo_msg)
     assert f"#{order.id}" in sent_texts[-1]
-    assert "Should I submit this as your payment receipt?" in sent_texts[-1]
+    assert sent_texts[-1] == msg.RECEIPT_CONFIRM_SINGLE.format(
+        order_id=order.id,
+        total="1,000,000",
+    )
     assert sent_photos == []  # Not forwarded to admin until customer confirms!
 
     # Customer taps the confirmation button
@@ -312,5 +318,5 @@ async def test_untagged_photo_asks_confirmation_then_submits(
         context={"bot": fake_bot},
     )
     await bot_dispatcher.feed_update(fake_bot, confirm_cb)
-    assert callback_answers[-1] == "Receipt submitted!"
+    assert callback_answers[-1] == msg.RECEIPT_SUBMITTED_TOAST
     assert sent_photos == ["photo_file_123"]  # Forwarded to admin after confirmation!

@@ -293,3 +293,87 @@ async def test_search_inventory_media_and_archiving(
     support = await auth_service.authenticate_telegram_user(telegram_id=111003, firstname="Sup")
     with pytest.raises(AuthorizationError):
         await catalog_service.update_product(support, p1.id, ProductUpdate(name="Nope"))
+
+
+async def test_categories_tree_and_tools_return_nested_paths(
+    auth_service: AuthService,
+    catalog_service: CatalogService,
+    order_service,  # type: ignore[no-untyped-def]
+    payment_service,  # type: ignore[no-untyped-def]
+) -> None:
+    from app.tools.admin.registry import AdminToolExecutor
+    from app.tools.customer.registry import CustomerToolExecutor
+
+    owner, customer = await _make_users(auth_service)
+    root = await catalog_service.add_category(owner, CategoryCreate(name="کالای دیجیتال"))
+    mid = await catalog_service.add_category(
+        owner, CategoryCreate(name="لپ‌تاپ و کامپیوتر", parent_id=root.id)
+    )
+    leaf = await catalog_service.add_category(
+        owner, CategoryCreate(name="لپ‌تاپ", parent_id=mid.id)
+    )
+
+    # Full tree returns all 3 levels with readable paths
+    tree = await catalog_service.get_categories_tree()
+    assert len(tree) == 3
+    by_id = {int(row["id"]): row for row in tree}  # type: ignore[arg-type]
+    assert by_id[leaf.id]["path"] == "کالای دیجیتال > لپ‌تاپ و کامپیوتر > لپ‌تاپ"
+
+    # Subtree excludes root itself
+    subtree = await catalog_service.get_categories_tree(parent_id=root.id)
+    assert {int(row["id"]) for row in subtree} == {mid.id, leaf.id}  # type: ignore[arg-type]
+
+    # Admin & customer tools return full tree by default, while ui_view keeps direct children only
+    admin_exec = AdminToolExecutor(
+        auth=owner,
+        auth_service=auth_service,
+        catalog_service=catalog_service,
+        order_service=order_service,
+        payment_service=payment_service,
+    )
+    admin_res = await admin_exec.execute("get_categories", {})
+    assert len(admin_res.payload["categories"]) == 3
+    assert admin_res.state_updates["ui_view"]["category_ids"] == [root.id]
+
+    direct_res = await admin_exec.execute("get_categories", {"include_subcategories": False})
+    assert [c["id"] for c in direct_res.payload["categories"]] == [root.id]
+
+    cust_exec = CustomerToolExecutor(
+        auth=customer,
+        auth_service=auth_service,
+        catalog_service=catalog_service,
+        order_service=order_service,
+    )
+    cust_res = await cust_exec.execute("get_categories", {})
+    assert {c["id"] for c in cust_res.payload["categories"]} == {root.id, mid.id, leaf.id}
+    assert cust_res.state_updates["ui_view"]["category_ids"] == [root.id]
+
+
+async def test_keyword_search_normalizes_persian_zwnj_and_arabic_variants(
+    auth_service: AuthService,
+    catalog_service: CatalogService,
+) -> None:
+    owner, customer = await _make_users(auth_service)
+    cat = await catalog_service.add_category(owner, CategoryCreate(name="لپ‌تاپ"))
+    laptop = await catalog_service.create_product(
+        owner,
+        ProductCreate(
+            category_id=cat.id,
+            name="لپ‌تاپ ASUS ROG",
+            description="کیبورد گیمینگ حرفه‌ای",
+            price=Decimal("85000000"),
+            inventory=4,
+        ),
+    )
+
+    # Without ZWNJ ("لپتاپ") matches stored "لپ‌تاپ"
+    found_zwnj = await catalog_service.find_products(
+        ProductSearchFilters(keyword="لپتاپ"), actor=customer
+    )
+    assert [p.id for p in found_zwnj] == [laptop.id]
+
+    # Arabic kaf/yeh ("كيبورد") matches Persian "کیبورد"
+    found_arabic = await catalog_service.find_products(
+        ProductSearchFilters(keyword="كيبورد"), actor=customer
+    )
+    assert [p.id for p in found_arabic] == [laptop.id]

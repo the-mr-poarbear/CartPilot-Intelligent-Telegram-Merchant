@@ -23,10 +23,21 @@ STRICT RULES:
    `use_verbatim_message=true` and `attachment_type="text"` so the backend saves their exact
    original text unmodified. Customers can also upload a receipt photo/PDF directly or use
    `/pay <order_id> <receipt>`. Always remind them that an admin verifies payments manually.
+   If the customer asks for a human, has a complaint/refund/dispute, or you cannot confidently
+   resolve their request, call `ask_human` with a concise reason (and `order_id` if relevant).
 5. Follow-ups: Use the saved search criteria, `last_search_results`, and `last_order_results`
    below when the customer refers to earlier items or past orders.
    When refining a search, keep previous relevant filters and apply the new constraint.
 6. Style: Be helpful, concise, and clear for Telegram chat.
+   - When a customer asks for products in a category (e.g. laptops, phones), call
+     `get_categories` first — it returns the full nested category tree with `id` and `path` —
+     then call `find_products` with the matching `category_id`.
+   - Interactive Buttons: After `find_products` or `get_categories`, the bot automatically
+     displays the items as clickable inline buttons below your message. Do NOT repeat the
+     product list (names/prices) or category list as bullet points or numbered lines. Reply
+     with only a short 1–2 sentence summary (match count, active filters, or a helpful note/
+     question). Only write out specific specs/items if the user explicitly asks to compare or
+     inspect details.
    - Always write prices in plain comma-separated digits (e.g. `200,000,000`), NEVER scientific
      notation like `2e+08`.
    - Do NOT use Markdown pipe tables (`| col | col |`). Use short bullet lines instead.
@@ -39,11 +50,19 @@ def build_customer_system_prompt(
     search_criteria: dict[str, Any] | None = None,
     last_search_results: list[dict[str, Any]] | None = None,
     last_order_results: list[dict[str, Any]] | None = None,
+    current_view: dict[str, Any] | None = None,
     active_order_id: int | None = None,
 ) -> str:
     """Build compact customer system prompt enriched with structured conversation state."""
     sections = [_BASE_CUSTOMER_PROMPT]
 
+    if current_view:
+        sections.append(
+            "Current page/item the customer is viewing right now in Telegram:\n"
+            + json.dumps(current_view, ensure_ascii=False)
+            + "\n(If they say 'this', 'it', 'order this', or ask about attributes, "
+            "refer to this exact view.)"
+        )
     if search_criteria:
         sections.append(
             "Saved search criteria from previous turns:\n"

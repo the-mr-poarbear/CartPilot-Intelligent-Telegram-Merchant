@@ -6,7 +6,17 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.agents.admin.agent import AdminAgent
 from app.agents.customer.agent import CustomerAgent
 from app.agents.state.checkpointer import get_checkpointer
-from app.bot.handlers import admin, catalog, catalog_io, common, errors, pagination, payment
+from app.bot.handlers import (
+    admin,
+    browse,
+    catalog,
+    catalog_io,
+    common,
+    errors,
+    pagination,
+    payment,
+    ticket,
+)
 from app.bot.middlewares.auth import AuthMiddleware
 from app.core.config import get_settings
 from app.services.llm_client import LiteLLMClient
@@ -55,6 +65,8 @@ def create_dispatcher(
     dispatcher.include_router(catalog.router)
     dispatcher.include_router(catalog_io.router)
     dispatcher.include_router(payment.router)
+    dispatcher.include_router(ticket.router)
+    dispatcher.include_router(browse.router)
     dispatcher.include_router(pagination.router)
     dispatcher.include_router(common.router)
     return dispatcher

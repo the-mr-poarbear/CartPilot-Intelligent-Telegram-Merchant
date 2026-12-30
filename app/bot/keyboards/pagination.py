@@ -3,6 +3,8 @@ from typing import Literal
 from aiogram.filters.callback_data import CallbackData
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from app.bot import messages as msg
+
 PaginationResource = Literal[
     "c_products",
     "c_orders",
@@ -39,7 +41,7 @@ def build_pagination_keyboard(
         prev_offset = max(0, offset - limit)
         buttons.append(
             InlineKeyboardButton(
-                text="⬅️ Prev",
+                text=msg.BTN_PREV,
                 callback_data=PageCallback(
                     resource=resource,
                     offset=prev_offset,
@@ -50,7 +52,7 @@ def build_pagination_keyboard(
 
     buttons.append(
         InlineKeyboardButton(
-            text=f"Page {page_num}",
+            text=msg.BTN_PAGE.format(page_num=page_num),
             callback_data="pg_noop",
         )
     )
@@ -58,7 +60,7 @@ def build_pagination_keyboard(
     if has_more:
         buttons.append(
             InlineKeyboardButton(
-                text="Next ➡️",
+                text=msg.BTN_NEXT,
                 callback_data=PageCallback(
                     resource=resource,
                     offset=offset + limit,

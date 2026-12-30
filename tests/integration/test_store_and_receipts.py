@@ -6,6 +6,7 @@ import pytest
 from aiogram.types import Update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.bot import messages as msg
 from app.bot.keyboards.payment import PaymentReceiptConfirmCallback
 from app.core.exceptions import AuthorizationError
 from app.models.enums import UserRole
@@ -244,7 +245,10 @@ async def test_untagged_persian_text_receipt_prompts_then_forwards_verbatim(
     )
     await bot_dispatcher.feed_update(fake_bot, receipt_msg)
     assert f"#{order.id}" in sent_texts[-1]
-    assert "Should I submit this as your payment receipt?" in sent_texts[-1]
+    assert sent_texts[-1] == msg.RECEIPT_CONFIRM_SINGLE.format(
+        order_id=order.id,
+        total="120,000",
+    )
     assert admin_notifications == []
 
     # Buyer confirms -> forwarded verbatim inside <pre> block to owner
