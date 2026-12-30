@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.bot import messages as msg
 from app.bot.handlers.admin import cmd_addadmin, cmd_admins, cmd_removeadmin
-from app.bot.handlers.common import cmd_myrole
+from app.bot.handlers.common import cmd_myrole, cmd_reset
 from app.models.enums import UserRole
 from app.repositories.user_repository import UserRepository
 from app.services.auth_service import AuthService
@@ -102,3 +102,59 @@ async def test_dispatcher_runs_auth_middleware_before_permission_filter(
 
     await dispatcher.feed_update(fake_bot, _command_update(2, 930099, "/admins"))
     assert sent_texts[-1] == msg.PERMISSION_DENIED
+
+
+async def test_reset_command_clears_active_agent_thread_only(
+    auth_service: AuthService,
+) -> None:
+    from langgraph.checkpoint.memory import MemorySaver
+
+    from app.agents.admin.agent import AdminAgent
+    from app.agents.customer.agent import CustomerAgent
+    from app.bot.chat_mode import staff_chat_modes
+
+    checkpointer = MemorySaver()
+    customer_agent = CustomerAgent(llm_client=None, checkpointer=checkpointer)  # type: ignore[arg-type]
+    admin_agent = AdminAgent(llm_client=None, checkpointer=checkpointer)  # type: ignore[arg-type]
+
+    await auth_service.ensure_owner_exists(940001)
+    owner = await auth_service.authenticate_telegram_user(telegram_id=940001, firstname="Owner")
+
+    await customer_agent.update_state_values(
+        940001,
+        {"messages": [{"role": "user", "content": "hi"}], "search_criteria": {"keyword": "mac"}},
+    )
+    await admin_agent.update_state_values(
+        940001,
+        {"messages": [{"role": "user", "content": "report"}], "product_filters": {"limit": 5}},
+    )
+
+    staff_chat_modes.pop(940001, None)
+    try:
+        # Owner defaults to admin mode -> resets ONLY admin thread
+        msg_admin = _fake_message()
+        await cmd_reset(
+            msg_admin,  # type: ignore[arg-type]
+            owner,
+            customer_agent=customer_agent,
+            admin_agent=admin_agent,
+        )
+        assert msg_admin.answer.await_args.args[0] == msg.RESET_SUCCESS.format(mode="admin")
+        assert await admin_agent.get_state_values(940001) == {}
+        assert (await customer_agent.get_state_values(940001))["search_criteria"] == {
+            "keyword": "mac"
+        }
+
+        # Switch owner to customer mode -> resets ONLY customer thread
+        staff_chat_modes[940001] = "customer"
+        msg_cust = _fake_message()
+        await cmd_reset(
+            msg_cust,  # type: ignore[arg-type]
+            owner,
+            customer_agent=customer_agent,
+            admin_agent=admin_agent,
+        )
+        assert msg_cust.answer.await_args.args[0] == msg.RESET_SUCCESS.format(mode="customer")
+        assert await customer_agent.get_state_values(940001) == {}
+    finally:
+        staff_chat_modes.pop(940001, None)

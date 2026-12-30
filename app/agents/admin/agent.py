@@ -230,6 +230,26 @@ class AdminAgent:
         graph = builder.compile(checkpointer=self._checkpointer)
         await graph.aupdate_state(config, updates, as_node="noop")
 
+    async def reset_state(self, telegram_id: int) -> None:
+        """Delete this staff member's saved LangGraph admin conversation thread only."""
+        thread_id = f"admin:{telegram_id}"
+        delete_fn = getattr(self._checkpointer, "adelete_thread", None)
+        if delete_fn is not None:
+            await delete_fn(thread_id)
+            return
+        await self.update_state_values(
+            telegram_id,
+            {
+                "messages": [],
+                "product_filters": None,
+                "order_filters": None,
+                "last_product_results": None,
+                "last_order_results": None,
+                "last_pagination": None,
+                "ui_view": None,
+            },
+        )
+
     async def handle_message(
         self,
         *,

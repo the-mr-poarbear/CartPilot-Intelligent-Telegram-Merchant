@@ -4,6 +4,7 @@ import logging
 from aiogram import Bot, Dispatcher
 from aiogram.types import Update
 from fastapi import APIRouter, Header, HTTPException, Request, status
+from pydantic import ValidationError as PydanticValidationError
 
 from app.core.config import get_settings
 
@@ -40,7 +41,15 @@ async def telegram_webhook(
             detail="Telegram bot is not initialized.",
         )
 
-    payload = await request.json()
-    update = Update.model_validate(payload, context={"bot": bot})
+    try:
+        payload = await request.json()
+        update = Update.model_validate(payload, context={"bot": bot})
+    except (ValueError, PydanticValidationError) as exc:
+        logger.warning("Rejected malformed webhook payload")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid Telegram update payload.",
+        ) from exc
+
     await dispatcher.feed_update(bot=bot, update=update)
     return {"ok": True}

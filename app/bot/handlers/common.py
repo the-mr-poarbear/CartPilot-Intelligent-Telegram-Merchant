@@ -125,6 +125,23 @@ async def cmd_dadev(message: Message, auth: AuthContext) -> None:
     await message.answer(msg.DEV_DISABLED)
 
 
+@router.message(Command("reset"))
+async def cmd_reset(
+    message: Message,
+    auth: AuthContext,
+    customer_agent: CustomerAgent | None = None,
+    admin_agent: AdminAgent | None = None,
+) -> None:
+    """Reset the authenticated user's active AI conversation thread only."""
+    mode = get_effective_chat_mode(auth)
+    if mode == "admin":
+        if admin_agent is not None:
+            await admin_agent.reset_state(auth.telegram_id)
+    elif customer_agent is not None:
+        await customer_agent.reset_state(auth.telegram_id)
+    await message.answer(msg.RESET_SUCCESS.format(mode=mode))
+
+
 @router.message(Command("orders"))
 async def cmd_orders(
     message: Message,
